@@ -1,0 +1,10 @@
+# CMPT 409 OFM research instructions
+
+- Study time-adaptive and conditioning-aware accuracy for the repeated OFM inverse. Measure reductions in solver work alongside inverse accuracy, outer-gradient fidelity and transport quality.
+- Preserve teammate profiling, checkpointing, Strong Wolfe, retry, amortization, restricted-time and reference diagnostics. Reuse their solver primitives and treat archived results as read-only. Keep new experimental code under `adaptive_experiments/` unless the task calls for another location.
+- Check the branch and baseline before editing. Follow the authorized milestone scope. Milestone 1 permits the research docs and this file. Implementation requires approval for Milestone 2.
+- Use readable Python, explicit shapes, dtypes and devices, small interfaces and existing primitives. Keep platform-specific job control outside solver modules. Run scripts from documented entry points.
+- Derive the residual and implicit gradient before changing them. Track norms, time domains, epsilon, factor-of-two conventions, sample masks, convexity assumptions and whether an estimate is local or certified. Verify against analytic quadratics and numerical references. Keep approximate inverse coordinates detached for the implicit-gradient comparison.
+- Preserve full-range time sampling for primary comparisons. Use paired models, batches, draws, initialization and references. Label time-stratified stress tests and restricted-time training separately. Track batch effects and count wrapper calls, optimizer iterations and closure evaluations independently.
+- Record commit, configuration, input and checkpoint hashes, seeds, device, software, dtype and timing scope. Preserve failures and missing data. Write runs to unique directories and distinguish observations, derivations and hypotheses.
+- Start with [the protocol](docs/research/experiment-protocol.md). See [the roadmap](docs/research/research-roadmap.md) for implementation gates and [the results inventory](docs/research/existing-results.md) for artifact provenance.
