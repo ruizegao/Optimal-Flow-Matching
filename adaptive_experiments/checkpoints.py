@@ -66,10 +66,17 @@ def load_gaussian_checkpoint(
     path: str | Path, *, device: str | torch.device = "cpu", dtype: torch.dtype = torch.float32
 ) -> GaussianCheckpoint:
     """Load a published Gaussian export without permitting arbitrary pickle objects."""
+    export = torch.load(path, map_location="cpu", weights_only=True)
+    return reconstruct_gaussian_checkpoint(export, device=device, dtype=dtype)
+
+
+def reconstruct_gaussian_checkpoint(
+    export: Mapping, *, device: str | torch.device = "cpu", dtype: torch.dtype = torch.float32
+) -> GaussianCheckpoint:
+    """Strictly reconstruct a live model from a protected-loaded state mapping."""
     device = torch.device(device)
     if device.type not in {"cpu", "cuda"} or dtype not in (torch.float32, torch.float64):
         raise ValueError("Use a CPU or CUDA device and float32 or float64 dtype")
-    export = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(export, Mapping) or not isinstance(export.get("config"), Mapping):
         raise ValueError("Expected a published export with a config mapping")
     config = dict(export["config"])

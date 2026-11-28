@@ -83,3 +83,15 @@ The inherited solver normally bypasses t below 1e-5 and returns xₜ. The experi
 - For t > 0 the reference is the float64 result of `torch.linalg.solve(H_t, Xt)`. Its recomputed residual is logged. Solution error and the quadratic-form objective gap are relative to this numerical reference. The quadratic form avoids cancellation from subtracting nearly equal objective values and equals exact suboptimality when evaluated at the mathematical minimizer. At t=0 the reference is xₜ directly.
 - The exact-arithmetic error bounds are the residual L² norm divided by the measured minimum curvature or the guaranteed 1−t. The CSV evaluates these quantities in float64 and reports the reference residual to help interpret rounding. The stabilized velocity-expression discrepancy is coordinate error divided by t+1e-5. The repository's factor-of-two version is `ofm_v_error`.
 - `tolerance_miss` retains finite returns outside the requested tolerance, including flat residuals and budget exhaustion. `failed` retains nonfinite returns or solver exceptions. An unavailable measurement is blank. Timing and accuracy plots include finite tolerance misses.
+
+## Historical Gaussian spike replay
+
+From the repository root with the project virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.spike_replay --pilot
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.spike_replay --budget-seconds 1450
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.plot_spike adaptive_experiments/runs/<new-spike-replay-directory>
+```
+
+The replay writes each completed call into a fresh run directory. Full production solves retain the archived 1,024-row layout. Reference and gradient diagnostics are limited to the recorded subset.

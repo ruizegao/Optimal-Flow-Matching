@@ -1,0 +1,7 @@
+capture,sample_id,method,z,distance_l2,success,status,message,residual_l2,iterations,function_evaluations,hessian_evaluations
+plain,153,trust-exact,"[-0.029020222234552823, 0.01667752785115605]",8.700158543450104e-12,False,2,A bad approximation caused failure to predict improvement.,4.31049281086655e-10,9.0,11,11
+plain,153,hybr,"[-0.029020222241121708, 0.016677527845451352]",6.378500613402836e-17,True,1,The solution converged.,2.220446049250313e-16,,25,3
+mlp,455,trust-exact,"[-0.02251315598527509, 0.03160966445908022]",4.158348930892985e-12,False,2,A bad approximation caused failure to predict improvement.,2.4517097276730066e-10,11.0,12,12
+mlp,455,hybr,"[-0.02251315598136564, 0.03160966445766308]",3.1986720415755645e-17,True,1,The solution converged.,3.722145839155691e-15,,21,2
+retry,444,trust-exact,"[-229.14615567026985, -46.975549741785116]",4.043681167219707e-12,True,0,Optimization terminated successfully.,4.2810013040448906e-14,13.0,14,14
+retry,444,hybr,"[-229.14615567026848, -46.97554974178922]",8.239808459949944e-12,True,1,The solution converged.,4.47545209131181e-15,,27,2

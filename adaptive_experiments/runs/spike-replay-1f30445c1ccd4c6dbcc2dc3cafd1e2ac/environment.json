@@ -1,0 +1,23 @@
+{
+  "commit": "9f9b2d7189275de23e9922eda395e0d2a646df06",
+  "python": "3.12.6",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "profile": "replay",
+  "budget_seconds": 1450.0,
+  "production": {
+    "LBFGS_TOLERANCE": 0.01,
+    "LBFGS_CAP": 10,
+    "RETRY_DISPLACEMENT": 25.0,
+    "NESTEROV_CAP": 300,
+    "VELOCITY_TOLERANCE": 0.1,
+    "PROBE_COUNT": 15
+  },
+  "source_sha256": {
+    "C:\\Users\\Owner\\Projects\\Optimal-Flow-Matching\\adaptive_experiments\\spike_replay.py": "0fe8e4e88f8985676851304c0e7d66ae6b3549b36b070cb8f91a860a8cc03c6a",
+    "adaptive_experiments\\production.py": "f1c321c1ba0b3739ef6574d6843fb40c1bf116b7b8e1abc9c6bb58e59f1a194e",
+    "ofmsrc\\inverse.py": "abdea1fac20dbb882083b315523a2e1c1c95ad9894a96c63c65ef657b65d8978"
+  }
+}

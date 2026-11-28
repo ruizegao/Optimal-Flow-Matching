@@ -1,0 +1,15 @@
+{
+  "gradient_status": "ok",
+  "candidate_gradient_l2": 433560.33778993116,
+  "reference_gradient_l2": 433535.8498869871,
+  "gradient_error_l2": 24.565511700345073,
+  "gradient_relative_l2": 5.6663161089789324e-05,
+  "gradient_cosine": 0.9999999999898737,
+  "gradient_pair_count": 6,
+  "gradient_scope": "selected_full_batch",
+  "diagnostic_seconds": 1.2775795999914408,
+  "rows": 1024,
+  "loss": 247.59359741210938,
+  "finite_rows": 1024,
+  "max_archived_z_difference": 0.0
+}

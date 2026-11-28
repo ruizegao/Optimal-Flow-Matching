@@ -1,0 +1,15 @@
+criterion,threshold,target,gate,tp,fp,tn,fn,unavailable
+displacement,25.0,solution_error_l2,0.01,0,0,24,0,0
+displacement,25.0,gradient_relative_l2,0.01,0,0,20,4,0
+residual_l2,0.001,solution_error_l2,0.01,0,17,7,0,0
+residual_l2,0.001,gradient_relative_l2,0.01,4,13,7,0,0
+residual_l2,0.01,solution_error_l2,0.01,0,3,21,0,0
+residual_l2,0.01,gradient_relative_l2,0.01,0,3,17,4,0
+residual_l2,0.1,solution_error_l2,0.01,0,0,24,0,0
+residual_l2,0.1,gradient_relative_l2,0.01,0,0,20,4,0
+velocity_bound,0.01,solution_error_l2,0.01,0,20,4,0,0
+velocity_bound,0.01,gradient_relative_l2,0.01,4,16,4,0,0
+velocity_bound,0.1,solution_error_l2,0.01,0,13,11,0,0
+velocity_bound,0.1,gradient_relative_l2,0.01,2,11,9,2,0
+velocity_bound,1.0,solution_error_l2,0.01,0,7,17,0,0
+velocity_bound,1.0,gradient_relative_l2,0.01,2,5,15,2,0
