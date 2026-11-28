@@ -1,0 +1,111 @@
+{
+  "development_seeds": [
+    9401,
+    9402
+  ],
+  "heldout_seeds": [
+    9501,
+    9502,
+    9503
+  ],
+  "pilot_seed": 9401,
+  "batch_sizes": [
+    8,
+    32
+  ],
+  "optional_larger_batch": 128,
+  "checkpoints": {
+    "plain": "eda2d68090be6ae8d7270c837e2630b6d1da5845570270b83dc4ccdf24b420af",
+    "mlp-retry": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572"
+  },
+  "checkpoint_step": 30000,
+  "fixed_lbfgs_tolerances": [
+    0.01,
+    0.001,
+    0.0001,
+    1e-05
+  ],
+  "fixed_residual_thresholds": [
+    0.01,
+    0.001,
+    0.0001,
+    1e-05
+  ],
+  "velocity_budgets": [
+    1.0,
+    0.1,
+    0.01,
+    0.001
+  ],
+  "first_passes": {
+    "production": {
+      "initial_tolerance": 0.01,
+      "initial_cap": 10
+    },
+    "cheap": {
+      "initial_tolerance": 0.02,
+      "initial_cap": 1
+    },
+    "cheap2": {
+      "initial_tolerance": 0.01,
+      "initial_cap": 2
+    }
+  },
+  "refinement_budget": {
+    "rounds": 2,
+    "wrapper_calls": 2,
+    "closure_evaluations": 70,
+    "gradient_samples_per_row": 24
+  },
+  "historical_refinement_budget": {
+    "rounds": 4,
+    "wrapper_calls": 4,
+    "closure_evaluations": 120,
+    "gradient_samples_per_row": 64
+  },
+  "historical_threshold": 0.001,
+  "illustrative_batch_gradient_gates": [
+    0.001,
+    0.01,
+    0.05
+  ],
+  "illustrative_row_gradient_gates": [
+    0.001,
+    0.01,
+    0.05
+  ],
+  "illustrative_inverse_gates": [
+    0.001,
+    0.01,
+    0.1
+  ],
+  "selection_cost_accuracy_targets": [
+    0.001,
+    0.01
+  ],
+  "selection_max_row_p90_multiplier": 5,
+  "max_seconds": 5400,
+  "max_reserved_gpu_bytes": 3758096384,
+  "stages": "Pilot on first 8 rows of development seed 9401, then complete the paired core development grid. Use batch 128 only if pilot projection leaves room for additional dense diagnostics and ordinary held-out coverage. Freeze selections from development before generating held-out inputs. Run endpoints and historical last.",
+  "failures": "Nonfinite or missing solver return, unavailable complete paired gradient, numerical reference rejection, and policy-unresolved are distinct outcomes. Include numerical results for unresolved finite outputs. Missing complete batch gradient is a selection failure.",
+  "selection": "Keep production, Nesterov and v1; per family and each target choose minimum median gradient-row work among complete points with median batch error <= target and p90 row error <= 5x target. If none qualify, rank by missing batches then median batch gradient error, p90 row error, unresolved fraction and cost. Close selected refinement settings under allocation switch and include one matched cheap/production pair for fixed selective.",
+  "revision": "becdc8e9ef43c979dac61b3d5dbd44f8929a1e25",
+  "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.6",
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "source_sha256": {
+    "adaptive_experiments/gaussian_evaluation.py": "1310defe3cf0b853a592cac7d3046212351c571beffa0cc0cc8444af9fcb013c",
+    "adaptive_experiments/selective.py": "6e16cc2dbf60469a828e9147368ed7753d0301dac94ae76ca68f75c4abfb70db",
+    "adaptive_experiments/accuracy_policy.py": "aa55762731cc17983d1799b61327358d95298d8250cc42bb1890dbf9bc3a9dcc",
+    "adaptive_experiments/run_frozen.py": "d474262511a16cc9a2c0f03726c473786c21737fba9948c32aa251dc5f202e12",
+    "adaptive_experiments/run_baseline.py": "417979245835949b8ae7be1311b9270922b125fc7be5624f288bae63dac6b0ae",
+    "adaptive_experiments/production.py": "f1c321c1ba0b3739ef6574d6843fb40c1bf116b7b8e1abc9c6bb58e59f1a194e",
+    "adaptive_experiments/reference.py": "112a4f4055eea5842679b426976e7a1f3c07b071d21a9e6061d82d5c794b8681",
+    "adaptive_experiments/fidelity.py": "322fce67c80ce42b655d128193ca5c7120232ce9d33c34dcbb5390b2ee78cd91",
+    "adaptive_experiments/checkpoints.py": "209c86a26a060a8b0b9b7299331fdfbe4e24b4e3c7cf7c9e20df52c53f2f3e7e",
+    "adaptive_experiments/spike_replay.py": "0fe8e4e88f8985676851304c0e7d66ae6b3549b36b070cb8f91a860a8cc03c6a",
+    "ofmsrc/inverse.py": "abdea1fac20dbb882083b315523a2e1c1c95ad9894a96c63c65ef657b65d8978"
+  }
+}

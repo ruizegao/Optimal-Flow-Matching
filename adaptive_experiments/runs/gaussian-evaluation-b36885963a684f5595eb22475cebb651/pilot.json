@@ -1,0 +1,7 @@
+{
+  "seconds": 37.02896930091083,
+  "per_arm_row_seconds": 0.2660718453116715,
+  "projected_core_seconds_excluding_remaining_references": 2086.0032672435045,
+  "peak_reserved_bytes": 44040192,
+  "optional_128": "deferred to prioritize paired primary coverage and stress"
+}

@@ -1,4 +1,4 @@
-﻿"""Experimental selective and whole-batch L-BFGS refinement."""
+"""Experimental selective and whole-batch L-BFGS refinement."""
 from dataclasses import dataclass
 import math
 from time import perf_counter
@@ -17,10 +17,21 @@ class RefinementBudget:
     wrapper_calls: int = 4
     closure_evaluations: int = 100
     gradient_samples: int = 1000
+    gradient_samples_per_row: int | None = None
 
     def __post_init__(self):
-        if any(type(v) is not int or v < 0 for v in vars(self).values()):
+        if any(type(v) is not int or v < 0 for v in
+               (self.rounds, self.wrapper_calls, self.closure_evaluations, self.gradient_samples)):
             raise ValueError("Work budgets must be nonnegative integers")
+        per_row = self.gradient_samples_per_row
+        if per_row is not None and (type(per_row) is not int or per_row < 0):
+            raise ValueError("Work budgets must be nonnegative integers")
+
+
+def sample_allowance(budget, batch_rows):
+    """Resolve the refinement allowance before selecting any subset."""
+    per_row = budget.gradient_samples_per_row
+    return budget.gradient_samples if per_row is None else per_row * batch_rows
 
 
 def timed(device, action):
@@ -67,13 +78,21 @@ def initial_solve(checkpoint, xt, t, *, tolerance=LBFGS_TOLERANCE, cap=LBFGS_CAP
 
 
 def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
-                    whole_batch=False, displacement_limit=RETRY_DISPLACEMENT):
+                    whole_batch=False, displacement_limit=RETRY_DISPLACEMENT,
+                    initial_tolerance=LBFGS_TOLERANCE, initial_cap=LBFGS_CAP,
+                    restart="current"):
     """Refine assessed rows while preserving accepted coordinates in original order."""
+    if restart not in {"current", "xt"}:
+        raise ValueError("Refinement restart must be current or xt")
+    if type(initial_cap) is not int or initial_cap < 1 or not math.isfinite(initial_tolerance) or initial_tolerance <= 0:
+        raise ValueError("Initial solve requires a positive tolerance and wrapper cap")
     if displacement_limit is not None and (not math.isfinite(displacement_limit) or displacement_limit <= 0):
         raise ValueError("Displacement safeguard must be positive or disabled")
     synchronize(xt.device)
     started = perf_counter()
-    first = initial_solve(checkpoint, xt, t)
+    first = initial_solve(checkpoint, xt, t, tolerance=initial_tolerance, cap=initial_cap)
+    limits = dict(wrapper_calls=budget.wrapper_calls, closure_evaluations=budget.closure_evaluations,
+                  gradient_samples=sample_allowance(budget, len(xt)))
     z = torch.where((t == 0)[:, None], xt, first.z)
     original = z.clone()
     assessment, initial_assessment_seconds = timed(xt.device, lambda: assess(checkpoint.model, xt, t, z, policy))
@@ -95,7 +114,7 @@ def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
         if not unresolved.any():
             termination = "no_refinable_rows"
             break
-        if any(totals[k] >= getattr(budget, k) for k in ("wrapper_calls", "closure_evaluations", "gradient_samples")):
+        if any(totals[k] >= limits[k] for k in ("wrapper_calls", "closure_evaluations", "gradient_samples")):
             termination = "work_budget"
             break
         selected = (eligible if whole_batch else unresolved).nonzero().flatten()
@@ -105,10 +124,12 @@ def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
         safety = torch.zeros_like(nonfinite)
         if not rounds and displacement_limit is not None:
             safety = unresolved[selected] & ~nonfinite & ((current - x_sub).norm(dim=1) > displacement_limit)
-        start = torch.where((nonfinite | safety)[:, None], x_sub, current)
+        requested_restart = unresolved[selected] & ~nonfinite & ~safety & (restart == "xt")
+        restarted = nonfinite | safety | requested_restart
+        start = torch.where(restarted[:, None], x_sub, current)
         cap = min(budget.wrapper_calls - totals["wrapper_calls"], 1)
         closure_remaining = budget.closure_evaluations - totals["closure_evaluations"]
-        samples_remaining = budget.gradient_samples - totals["gradient_samples"]
+        samples_remaining = limits["gradient_samples"] - totals["gradient_samples"]
         eval_hint = min(closure_remaining, max(1, samples_remaining // len(selected) - 2))
         tolerance = max(torch.finfo(xt.dtype).tiny, min(policy.threshold, 1e-7))
         try:
@@ -138,6 +159,8 @@ def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
         totals["gradient_calls"] += trial_accuracy.gradient_calls
         totals["gradient_samples"] += trial_accuracy.gradient_samples
         rounds.append(dict(selected=selected.tolist(), **solve_work,
+                           requested_restarts=int(requested_restart.sum()),
+                           restart_solver_gradient_samples=int(restarted.sum()) * solve_work["gradient_calls"],
                            assessment_seconds=assessment_seconds,
                            assessment_gradient_calls=trial_accuracy.gradient_calls,
                            assessment_gradient_samples=trial_accuracy.gradient_samples,
@@ -150,13 +173,16 @@ def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
     if assessment.accepted.all():
         termination = "all_accepted"
     elif termination == "round_budget" and any(
-        totals[k] >= getattr(budget, k) for k in ("wrapper_calls", "closure_evaluations", "gradient_samples")
+        totals[k] >= limits[k] for k in ("wrapper_calls", "closure_evaluations", "gradient_samples")
     ):
         termination = "work_budget"
     synchronize(xt.device)
     elapsed = perf_counter() - started
     solver_seconds = first.work["solver_seconds"] + totals["solver_seconds"]
     work = dict(initial=first.work, initial_assessment=initial_assessment, refinement=totals, rounds=rounds,
+                initial_tolerance=initial_tolerance, initial_cap=initial_cap, restart_mode=restart,
+                refinement_limits=limits,
+                restart_solver_gradient_samples=sum(r.get("restart_solver_gradient_samples", 0) for r in rounds),
                 termination=termination, unresolved=int((~assessment.accepted).sum()),
                 initial_status=initial_status, initial_residual=initial_residual, initial_coordinates=original.tolist(),
                 final_residual=assessment.residual.tolist(), target=assessment.target.tolist(),
@@ -165,7 +191,7 @@ def selective_solve(checkpoint, xt, t, policy, budget=RefinementBudget(), *,
                 assessment_seconds=initial_assessment_seconds + sum(r.get("assessment_seconds", 0) for r in rounds),
                 end_to_end_seconds=elapsed, assessment_and_management_seconds=max(
                     0., elapsed - solver_seconds - first.work["warm_start_seconds"]),
-                overshoot={k: max(0, totals[k] - getattr(budget, k))
+                overshoot={k: max(0, totals[k] - limits[k])
                            for k in ("closure_evaluations", "gradient_samples")})
     for k in ("wrapper_calls", "closure_evaluations", "optimizer_iterations", "gradient_calls", "gradient_samples"):
         work[k] = first.work[k] + totals[k] + initial_assessment.get(k, 0)

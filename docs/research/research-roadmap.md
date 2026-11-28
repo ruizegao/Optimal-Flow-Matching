@@ -28,3 +28,7 @@ Post-merge verification passed all eight adaptive experiment tests, `pip check`,
 - Can you share matched intermediate ICNN/amortizer checkpoints and a Windows-portable tensor-and-primitive export of the historical FFHQ Nesterov capture?
 - Was the nonfinite FFHQ event diagnosed beyond capture? Are smoothness measurements along its failed iterates available?
 - What error and failure budgets and downstream transport metrics should define success? Which secondary task can the group support with matched seeds and compute?
+
+## Consolidated Gaussian evaluation
+
+The [evaluation protocol](gaussian-evaluation-protocol.md) separates threshold and budget development from untouched held-out draws, with explicit endpoint and failure-selected cohorts. The [results report](gaussian-evaluation-results.md) compares selective allocation with tighter fixed tolerance and whole-batch controls. Any training or higher-dimensional validation is a separate experiment.

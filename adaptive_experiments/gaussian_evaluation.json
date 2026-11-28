@@ -1,0 +1,33 @@
+{
+  "development_seeds": [9401, 9402],
+  "heldout_seeds": [9501, 9502, 9503],
+  "pilot_seed": 9401,
+  "batch_sizes": [8, 32],
+  "optional_larger_batch": 128,
+  "checkpoints": {
+    "plain": "eda2d68090be6ae8d7270c837e2630b6d1da5845570270b83dc4ccdf24b420af",
+    "mlp-retry": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572"
+  },
+  "checkpoint_step": 30000,
+  "fixed_lbfgs_tolerances": [0.01, 0.001, 0.0001, 0.00001],
+  "fixed_residual_thresholds": [0.01, 0.001, 0.0001, 0.00001],
+  "velocity_budgets": [1.0, 0.1, 0.01, 0.001],
+  "first_passes": {
+    "production": {"initial_tolerance": 0.01, "initial_cap": 10},
+    "cheap": {"initial_tolerance": 0.02, "initial_cap": 1},
+    "cheap2": {"initial_tolerance": 0.01, "initial_cap": 2}
+  },
+  "refinement_budget": {"rounds": 2, "wrapper_calls": 2, "closure_evaluations": 70, "gradient_samples_per_row": 24},
+  "historical_refinement_budget": {"rounds": 4, "wrapper_calls": 4, "closure_evaluations": 120, "gradient_samples_per_row": 64},
+  "historical_threshold": 0.001,
+  "illustrative_batch_gradient_gates": [0.001, 0.01, 0.05],
+  "illustrative_row_gradient_gates": [0.001, 0.01, 0.05],
+  "illustrative_inverse_gates": [0.001, 0.01, 0.1],
+  "selection_cost_accuracy_targets": [0.001, 0.01],
+  "selection_max_row_p90_multiplier": 5,
+  "max_seconds": 5400,
+  "max_reserved_gpu_bytes": 3758096384,
+  "stages": "Pilot on first 8 rows of development seed 9401, then complete the paired core development grid. Use batch 128 only if pilot projection leaves room for additional dense diagnostics and ordinary held-out coverage. Freeze selections from development before generating held-out inputs. Run endpoints and historical last.",
+  "failures": "Nonfinite or missing solver return, unavailable complete paired gradient, numerical reference rejection, and policy-unresolved are distinct outcomes. Include numerical results for unresolved finite outputs. Missing complete batch gradient is a selection failure.",
+  "selection": "Keep production, Nesterov and v1; per family and each target choose minimum median gradient-row work among complete points with median batch error <= target and p90 row error <= 5x target. If none qualify, rank by missing batches then median batch gradient error, p90 row error, unresolved fraction and cost. Close selected refinement settings under allocation switch and include one matched cheap/production pair for fixed selective."
+}

@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -93,6 +94,29 @@ class SelectiveTests(unittest.TestCase):
         self.assertEqual(result.work["rounds"][0]["selected"], [0, 1])
         self.assertTrue(torch.equal(result.z, initial))
         self.assertEqual(result.work["overshoot"], {"closure_evaluations": 2, "gradient_samples": 9})
+
+    def test_per_row_allowance_and_configurable_restart(self):
+        cp = checkpoint([1., 1.])
+        initial = self.xt.clone()
+        initial[1] += .3
+        work = dict(wrapper_calls=1, optimizer_iterations=1, closure_evaluations=6,
+                    gradient_samples=7, gradient_calls=7, solver_seconds=0.)
+        budget = RefinementBudget(2, 2, 40, 999, gradient_samples_per_row=2)
+        for restart in ("current", "xt"):
+            with self.subTest(restart=restart), patch(
+                "adaptive_experiments.selective.lbfgs_attempt",
+                side_effect=[(initial, work), (self.xt[1:2], work)],
+            ) as calls:
+                result = selective_solve(cp, self.xt, self.t, AccuracyPolicy("fixed", .01), budget,
+                                         initial_tolerance=.03, initial_cap=1, restart=restart)
+                self.assertEqual(calls.call_args_list[0].kwargs["cap"], 1)
+                self.assertEqual(calls.call_args_list[0].kwargs["tolerance"], .03)
+                expected = initial[1:2] if restart == "current" else self.xt[1:2]
+                self.assertTrue(torch.equal(calls.call_args_list[1].args[3], expected))
+                self.assertEqual(result.work["refinement_limits"]["gradient_samples"], 6)
+                self.assertEqual(result.work["overshoot"]["gradient_samples"], 2)
+                self.assertEqual(result.work["restart_solver_gradient_samples"], 7 if restart == "xt" else 0)
+        self.assertIsNone(replace(budget, gradient_samples_per_row=None).gradient_samples_per_row)
 
     def test_singleton_multiple_rounds_restart_and_rejected_trial(self):
         cp = checkpoint([1., 1.])

@@ -107,3 +107,19 @@ Run from the repository root with the existing environment. Outputs go to a fres
 ```
 
 See [selective refinement validation](../docs/research/selective-refinement-validation.md) for the threshold, budget, and measurement definitions.
+
+## Gaussian accuracy–cost evaluation
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p "test_adaptive_*.py"
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.gaussian_evaluation
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.analyze_gaussian adaptive_experiments/runs/<gaussian-evaluation-directory>
+```
+
+The runner verifies published checkpoint hashes, appends completed measurements, and freezes development selections before drawing held-out samples. See the [locked protocol](../docs/research/gaussian-evaluation-protocol.md).
+
+If the paired core evaluation finishes with enough remaining budget, the separate 128-row diagnostic uses a disjoint scaling seed and four locked arms.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.gaussian_scaling adaptive_experiments/runs/<gaussian-evaluation-directory>
+```
