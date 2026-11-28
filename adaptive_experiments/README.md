@@ -1,0 +1,30 @@
+# Analytical quadratic OFM inverse experiments
+
+Run from the repository root in PowerShell with the approved environment.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_adaptive_quadratic.py -v
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_quadratic --preset smoke
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_quadratic --preset baseline
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.plot_quadratic <run-directory>
+```
+
+Each run allocates a fresh directory under `adaptive_experiments/runs/` and writes `config.json` and `measurements.csv`. The plotting CLI creates `quadratic.png` in that directory and protects any existing plot. Use `--output-root` for a separate location and `--diagonal` for unrotated eigenspaces. Both presets use CPU float64. The baseline has 2,160 main rows and 108 rows in the separate scale comparison. The six-panel plot uses the main cohort. Zero and missing values remain in the CSV and are omitted where log axes require positive finite values.
+
+## Design and solver controls
+
+Use `adaptive_experiments.output.create_run_directory` for persistent output in future runners. It reserves a fresh UUID-named directory with atomic `Path.mkdir(exist_ok=False)` and the default permission mode, so the output root's Windows ACL can propagate. Temporary directories remain appropriate for private scratch data.
+
+The potential is ½zᵀAz. Eigenvalues are geometrically spaced with the specified minimum and condition number. Orthogonal rotation is seeded. The matrix is positive definite in the main sweep, and the tests also cover a singular positive-semidefinite potential. The unit-norm Gaussian right-hand side is seeded and fixed across times, scales, conditioning and solver arms at each dimension and seed. This isolates the role of the interpolation Hessian at fixed xₜ. There is no outer training or data coupling experiment. Both methods start at xₜ.
+
+The experiment uses `ofmsrc.inverse.ofm_inverse` with one row per optimization. The baseline therefore shares PyTorch optimizer state, objective scaling, closure, wrapper loop and stopping behavior with the inherited solver. One row avoids cross-sample coupling and still uses the maximum absolute component of the gradient as the requested optimizer criterion. The wrapper cap is 10. Each call uses PyTorch settings of up to 20 iterations, evaluation budget 25, learning rate 1, history 100, and change tolerance 1e-9. Plain uses no line search. Strong Wolfe can perform extra closure evaluations inside its line search. The sweep uses per-wrapper residual tracing for both arms and alternates their order across seed and tolerance.
+
+The inherited solver normally bypasses t below 1e-5 and returns xₜ. The experiment handles exact t=0 analytically with zero optimizer work and sets the inherited bypass threshold to zero for other times. No positive time below the inherited bypass threshold occurs in the sweep. Exact t=1 is excluded, where the general 1−t bound vanishes.
+
+## Interpreting the CSV
+
+- `gradient_tolerance` is a requested componentwise tolerance. `residual_inf` and `residual_l2` are separately recomputed at the returned point. `converged` means the reported infinity norm meets the requested tolerance. Wrapper termination is recorded separately. The optimizer's internal exit criterion is not exposed. `no_optimizer_iteration_advance` is observed from traced counters. `wrapper_cap` records exhaustion of the wrapper calls. `terminal_residual_flat` records exact equality of the last three traced max-component residuals. Equality alone says nothing about whether that residual was acceptable.
+- `wrapper_calls`, `optimizer_iterations`, and `closure_evaluations` are distinct. Trace diagnostics evaluate gradients at initialization and after each wrapper call. The inherited routine also recomputes the returned residual once. These gradient evaluations are recorded separately. `wall_seconds` includes tracing and dispatch. `loop_seconds_excluding_trace` is the inherited loop timer with diagnostic time subtracted. It excludes setup and final reporting. Neither timer covers problem construction, reference solve, or output writing. Two warmup calls precede the timed rows.
+- For t > 0 the reference is the float64 result of `torch.linalg.solve(H_t, Xt)`. Its recomputed residual is logged. Solution error and the quadratic-form objective gap are relative to this numerical reference. The quadratic form avoids cancellation from subtracting nearly equal objective values and equals exact suboptimality when evaluated at the mathematical minimizer. At t=0 the reference is xₜ directly.
+- The exact-arithmetic error bounds are the residual L² norm divided by the measured minimum curvature or the guaranteed 1−t. The CSV evaluates these quantities in float64 and reports the reference residual to help interpret rounding. The stabilized velocity-expression discrepancy is coordinate error divided by t+1e-5. The repository's factor-of-two version is `ofm_v_error`.
+- `tolerance_miss` retains finite returns outside the requested tolerance, including flat residuals and budget exhaustion. `failed` retains nonfinite returns or solver exceptions. An unavailable measurement is blank. Timing and accuracy plots include finite tolerance misses.

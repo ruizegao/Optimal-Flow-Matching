@@ -1,0 +1,69 @@
+{
+  "preset": "smoke",
+  "cohorts": {
+    "main": {
+      "times": [
+        0,
+        0.5,
+        0.999
+      ],
+      "dimensions": [
+        2,
+        10
+      ],
+      "conditions": [
+        1,
+        1000
+      ],
+      "min_curvatures": [
+        0.01
+      ],
+      "seeds": [
+        42
+      ],
+      "tolerances": [
+        0.0001
+      ]
+    }
+  },
+  "rotated": true,
+  "wrapper_cap": 10,
+  "methods": {
+    "plain": null,
+    "strong_wolfe": "strong_wolfe"
+  },
+  "optimizer_max_iter_per_call": 20,
+  "optimizer_max_eval_per_call": 25,
+  "optimizer_lr": 1.0,
+  "optimizer_history_size": 100,
+  "change_tolerance": 1e-09,
+  "velocity_epsilon": 1e-05,
+  "batch_size": 1,
+  "initial_guess": "Xt",
+  "rhs": "seeded unit-normalized Gaussian fixed across times",
+  "trace": true,
+  "device": "cpu",
+  "dtype": "torch.float64",
+  "cpu_threads": 1,
+  "interop_threads": 1,
+  "platform": "Windows-11-10.0.26200-SP0",
+  "processor": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+  "python": "3.12.6 (tags/v3.12.6:a4a2d2b, Sep  6 2024, 20:11:23) [MSC v.1940 64 bit (AMD64)]",
+  "torch": "2.12.1+cu126",
+  "dependencies": {
+    "numpy": "2.2.6",
+    "pandas": "2.2.3",
+    "matplotlib": "3.10.0",
+    "scipy": "1.15.1"
+  },
+  "git_commit": "0482ed890a76ee92a407b378e59fcf19a57b2c11",
+  "source_sha256": {
+    "adaptive_experiments/__init__.py": "65eb179a77b7ef1430ad2e1d6e2259f4ed39d316f7ead061d99daeb77daf4166",
+    "adaptive_experiments/metrics.py": "ec65c66a3629f6a1e127f8a9edc1670c4f719e1ed37ad235e8a89afe49831030",
+    "adaptive_experiments/plot_quadratic.py": "14c2974752c851e834234704928397a23179cdda9c40b96d9b6d13c37830766e",
+    "adaptive_experiments/quadratic.py": "a6174e187be1c6482ab0a44d2e1aa0d033b6340eda830c25b4fe6dd4bfd6434c",
+    "adaptive_experiments/run_quadratic.py": "43ecf71a51c22d22b75cde23d25850650a78c13d3dcf2ad949952d7eade449c9",
+    "adaptive_experiments/solvers.py": "4aa6f5ac55949ee8fad6ed4c70bef63a421d243177ecc8dbe97b5e2d7b6abef5",
+    "ofmsrc/inverse.py": "e016be3eae4ee794cf8a6b2a200530ff1ebd9194a979204418f959da8ceca3de"
+  }
+}
