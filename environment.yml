@@ -1,0 +1,28 @@
+name: ofm
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - numpy
+  - scipy
+  - pandas
+  - matplotlib
+  - scikit-learn
+  - pillow
+  - tqdm
+  - pot            # `import ot` in ofmsrc/discrete_ot.py
+  - yacs           # ALAE config
+  - imageio
+  - packaging
+  - gdown
+  - wandb
+  - jupyter
+  - ipykernel
+  - pip:
+      # Blackwell GPUs (sm_120) need a CUDA >= 12.8 build. Plain PyPI currently
+      # resolves to a CUDA 13 build (tested: torch 2.15.0+cu132 on driver 590);
+      # the extra index is a fallback for older drivers that need cu128.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch
+      - torchvision

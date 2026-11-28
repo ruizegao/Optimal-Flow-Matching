@@ -8,16 +8,21 @@ from pathlib import Path
 import statistics
 import time
 
+import numpy as np
 import torch
 
-from train import (Batches, Config, EPS, Trainer, new_model, sliced_w2, step_metrics, sync)
+from train import (Batches, Config, EPS, HELDOUT_SEED, Trainer, map_metrics, new_model, sliced_w2,
+                   step_metrics, sync)
 
 
-def refine(model, batch, chunk):
-    """Float64 damped Newton, with a strong-convexity bound for t < 1."""
+def refine(model, batch, chunk, start=None):
+    """Float64 damped Newton, with a strong-convexity bound for t < 1.
+
+    Starts from x_t unless `start` (one point per sample) is given.
+    """
     xt, x0, t = (batch[k].double().cpu() for k in ('Xt', 'X0', 't'))
     model.eval().requires_grad_(False)
-    z = xt.clone()
+    z = xt.clone() if start is None else start.detach().double().cpu().clone()
     identity = torch.eye(z.shape[1], dtype=torch.float64)
 
     def gradient(pos, target, ti):
@@ -211,16 +216,28 @@ def compare(args):
 
 def evaluate(args):
     rows = []
+    batch = Batches(HELDOUT_SEED).sample(args.size, 'cpu')
+    heldout = {k: v.double() for k, v in batch.items()}
     for path in args.checkpoints:
         state = torch.load(path, map_location='cpu', weights_only=False)
+        if 'state' in state:  # spike capture: trainer state saved before that iteration's update
+            state = state['state']
         config = Config(**state['config'])
-        model = new_model(config.width, args.size, 'cpu', True).double()
-        model.load_state_dict(state['model'])
-        batch = Batches(8191).sample(args.size, 'cpu')
-        summary = refine_report(model, batch, None, args.hessian_chunk)[1]
-        sw2 = sliced_w2(model.push_nograd(batch['X0'].double()), batch['X1'].double())
-        rows.append(dict(checkpoint=str(path), method=config.method, iteration=state['next_iteration'],
-                         heldout_sliced_w2=sw2, **summary))
+        # Raw weights first, then each EMA copy in the order Trainer creates them.
+        weights = [('raw', state['model'])] + [(f'ema{beta}', w) for beta, w in zip((.999, .99), state['ema'])]
+        arrays = dict(x0=batch['X0'].numpy(), x1=batch['X1'].numpy())
+        for name, state_dict in weights:
+            model = new_model(config.width, args.size, 'cpu', True).double()
+            model.load_state_dict(state_dict)
+            summary = {} if args.no_refine else refine_report(model, batch, None, args.hessian_chunk)[1]
+            prediction = model.push_nograd(heldout['X0'])
+            arrays[f'pred_{name}'] = prediction.numpy()
+            rows.append(dict(checkpoint=str(path), method=config.method, iteration=state['next_iteration'],
+                             weights=name, **map_metrics(prediction, heldout), **summary))
+        if args.maps:
+            args.maps.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(args.maps / f'{config.method}_iter_{state["next_iteration"] - 1:06d}.npz',
+                                iteration=state['next_iteration'] - 1, **arrays)
     print(json_report(rows))
 
 
@@ -242,6 +259,9 @@ def main():
     heldout.add_argument('checkpoints', type=Path, nargs='+')
     heldout.add_argument('--size', type=int, default=1024)
     heldout.add_argument('--hessian-chunk', type=int, default=128)
+    heldout.add_argument('--maps', type=Path, help='Also save the pushed held-out points here for plot_maps.py')
+    heldout.add_argument('--no-refine', action='store_true',
+                         help='Skip the float64 converged-inverse loss (only map metrics; much faster)')
     args = p.parse_args()
     if args.threads < 1 or getattr(args, 'hessian_chunk', 1) < 1 or getattr(args, 'follow', 0) < 0:
         p.error('Use positive thread and Hessian chunk counts and nonnegative --follow')

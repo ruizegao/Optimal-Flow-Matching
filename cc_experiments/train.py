@@ -14,6 +14,7 @@ import statistics
 import sys
 import time
 
+import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -258,10 +259,42 @@ class Trainer:
         return dict(amort_loss=amort_loss, amort_target_fraction=target_fraction,
                     grad_norm=grad_norm, parameter_update_norm=update_norm)
 
+    def map_models(self):
+        """The raw weights and each EMA copy, keyed by the suffix used in profile.csv."""
+        models = {'': self.model}
+        for beta, copy in zip(self.ema.betas, getattr(self.ema, 'model_copies', [])):
+            models[f'_ema{beta}'] = copy
+        return models
+
     def evaluate_map(self, size=1024):
-        heldout = Batches(8191).sample(size, self.device)
-        prediction = self.model.push_nograd(heldout['X0'])
-        return sliced_w2(prediction, heldout['X1'])
+        """Push the fixed held-out source batch through the raw and EMA maps.
+
+        Returns (metrics, arrays): per-model sliced W2 and displacement statistics
+        for profile.csv, and the held-out batch plus each pushed batch for plotting.
+        """
+        heldout = Batches(HELDOUT_SEED).sample(size, self.device)
+        metrics, arrays = {}, dict(x0=heldout['X0'].cpu().numpy(), x1=heldout['X1'].cpu().numpy())
+        for suffix, model in self.map_models().items():
+            prediction = model.push_nograd(heldout['X0'])
+            metrics.update(map_metrics(prediction, heldout, suffix))
+            arrays['pred' + (suffix or '_raw')] = prediction.cpu().numpy()
+        return metrics, arrays
+
+
+HELDOUT_SEED = 8191
+MAP_MODELS = ('', '_ema0.999', '_ema0.99')
+
+
+def map_metrics(prediction, heldout, suffix=''):
+    displacement = (prediction - heldout['X0']).norm(dim=1)
+    return {f'heldout_sliced_w2{suffix}': sliced_w2(prediction, heldout['X1']),
+            f'heldout_disp_p99{suffix}': displacement.quantile(.99).item(),
+            f'heldout_disp_max{suffix}': displacement.max().item()}
+
+
+def empty_map_metrics():
+    return {f'{name}{suffix}': float('nan') for suffix in MAP_MODELS
+            for name in ('heldout_sliced_w2', 'heldout_disp_p99', 'heldout_disp_max')}
 
 
 def sliced_w2(prediction, target):
@@ -333,6 +366,8 @@ def arguments():
     p.add_argument('--t-max', type=float, default=.85, help='Upper time bound for restricted methods')
     p.add_argument('--trace-inverse', action='store_true', help='Record per-step residuals at additional cost')
     p.add_argument('--capture-iteration', type=int, help='Also capture this zero-based iteration')
+    p.add_argument('--capture-range', type=int, nargs=2, metavar=('FIRST', 'LAST'),
+                   help='Also capture every iteration from FIRST to LAST (inclusive)')
     args = p.parse_args()
     if (args.batch_size < 2 or min(args.iterations, args.width, args.hessian_chunk,
                                   args.checkpoint_every, args.report_every, args.eval_every) < 1
@@ -353,6 +388,7 @@ def train(args, directory):
     if state is not None and state['config'] != asdict(config):
         raise ValueError('Training settings differ from the checkpoint. Choose a new --output directory.')
     events = directory / 'spikes'
+    maps = directory / 'maps'
     decisions = deque(csv_resume(profile, state['next_iteration'] if state is not None else 0),
                       maxlen=args.report_every)
     trainer = Trainer(config, args.device, state)
@@ -389,7 +425,8 @@ def train(args, directory):
             metrics = step_metrics(batch, step, trainer)
             baseline = statistics.median(trainer.recent) if len(trainer.recent) >= 20 else float('nan')
             ratio = step['true_loss'] / baseline if baseline > 0 else float('nan')
-            capture = (ratio >= args.spike_factor or i == args.capture_iteration
+            in_range = args.capture_range is not None and args.capture_range[0] <= i <= args.capture_range[1]
+            capture = (ratio >= args.spike_factor or i == args.capture_iteration or in_range
                        or not (math.isfinite(step['true_loss']) and math.isfinite(step['loss'])))
             capture_overhead = 0.
             if capture:
@@ -416,10 +453,15 @@ def train(args, directory):
                 window = list(decisions)[-(partial or args.report_every):]
             eval_due = (trainer.next_iteration % args.eval_every == 0
                         or trainer.next_iteration == args.iterations or stop)
-            evaluation = trainer.evaluate_map() if eval_due else float('nan')
+            evaluation = empty_map_metrics()
+            if eval_due:
+                values, arrays = trainer.evaluate_map()
+                evaluation.update(values)
+                maps.mkdir(exist_ok=True)
+                np.savez_compressed(maps / f'iter_{i:06d}.npz', iteration=i, **arrays)
             row = dict(
                 iteration=i, **metrics, **updates, t_total=elapsed, train_seconds=trainer.compute_seconds,
-                spike_ratio=ratio, spike_captured=int(capture), heldout_sliced_w2=evaluation,
+                spike_ratio=ratio, spike_captured=int(capture), **evaluation,
                 switching_ratio=sum(window) / len(window) if window else float('nan'),
                 cumulative_switching_ratio=trainer.retries / trainer.next_iteration,
                 cuda_peak_allocated_mib=torch.cuda.max_memory_allocated(device) / 2**20 if device.type == 'cuda' else 0.,
