@@ -1,4 +1,15 @@
-# Analytical quadratic OFM inverse experiments
+# OFM inverse experiments
+
+## Validate the independent reference solver
+
+Run the CPU float64 smoke validation on the published Plain and MLP + Retry checkpoints. It uses protected loading and checks a small full-range cohort and a separate endpoint cohort. The command writes configuration, exact inputs, per-attempt metrics, and step traces to a fresh `reference-*` directory under `adaptive_experiments/runs/`.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p 'test_adaptive_*.py' -v
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.validate_reference
+```
+
+See [reference solver validation](../docs/research/reference-solver-validation.md) for the numerical acceptance criteria and results.
 
 ## Validate published Gaussian checkpoints
 

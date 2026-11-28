@@ -1,0 +1,63 @@
+{
+  "seed": 8191,
+  "cpu_threads": 1,
+  "device": "cpu",
+  "dtype": "float64",
+  "python": "3.12.6",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.12.1+cu126",
+  "scipy": "1.15.1",
+  "git_commit": "0dd4881a0161be488ea092b5ba1827cc652964be",
+  "options": {
+    "residual_tol": 1e-11,
+    "solution_bound_tol": 1e-08,
+    "velocity_bound_tol": 1e-07,
+    "delta": 1e-05,
+    "max_iterations": 50,
+    "max_backtracks": 24,
+    "curvature_floor_ratio": 1e-12,
+    "sufficient_decrease": 0.0001
+  },
+  "models": {
+    "plain": {
+      "path": "cc_experiments/results/plain/seed_42/model.pt",
+      "sha256": "eda2d68090be6ae8d7270c837e2630b6d1da5845570270b83dc4ccdf24b420af",
+      "saved_updates": 30000
+    },
+    "mlp-retry": {
+      "path": "cc_experiments/results/mlp-retry/seed_42/model.pt",
+      "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572",
+      "saved_updates": 30000
+    }
+  },
+  "source_sha256": {
+    "reference.py": "112a4f4055eea5842679b426976e7a1f3c07b071d21a9e6061d82d5c794b8681",
+    "validate_reference.py": "181c10a617eaeb165ef1f97e6019dc01dcb14588b35fb359c88b1e827fd199ab",
+    "checkpoints.py": "86f138b03dd345420963c687f4df5474128701acc20febf14e7beaf2d898d94e"
+  },
+  "inputs_sha256": "7820e8a98194b1e54819d17649d627c5f9d98772bddeaee68418a992a8581cfb",
+  "scipy_crosschecks": {
+    "trust-exact": {
+      "gtol": 1e-12,
+      "maxiter": 100
+    },
+    "hybr": {
+      "xtol": 1e-11,
+      "maxfev": 200
+    }
+  },
+  "cohorts": {
+    "full_range_rows": 8,
+    "stress_pairs": 2,
+    "stress_times": [
+      0.0,
+      1e-09,
+      1e-05,
+      0.01,
+      0.99,
+      0.999999,
+      0.9999999999,
+      1.0
+    ]
+  }
+}
