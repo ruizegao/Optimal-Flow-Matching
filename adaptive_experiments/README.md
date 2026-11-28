@@ -1,5 +1,17 @@
 # OFM inverse experiments
 
+## Run the paired frozen-model smoke
+
+This smoke uses the two published Gaussian checkpoints and their applicable production solver arms. References and outer-gradient diagnostics use CPU float64. Run the CPU check first, then the separate CUDA float32 check.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p 'test_adaptive_*.py' -v
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_frozen --device cpu
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_frozen --device cuda
+```
+
+Each invocation creates a fresh `frozen-smoke-*` directory with `config.json`, `inputs.json`, `references.csv`, `samples.csv`, and `batches.csv`. See [paired frozen-model comparisons](../docs/research/frozen-comparison-framework.md) for the precise controls, metrics and proposed larger baseline.
+
 ## Validate the independent reference solver
 
 Run the CPU float64 smoke validation on the published Plain and MLP + Retry checkpoints. It uses protected loading and checks a small full-range cohort and a separate endpoint cohort. The command writes configuration, exact inputs, per-attempt metrics, and step traces to a fresh `reference-*` directory under `adaptive_experiments/runs/`.
