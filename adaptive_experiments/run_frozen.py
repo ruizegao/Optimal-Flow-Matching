@@ -52,7 +52,7 @@ def batches(inputs):
                 yield layout, cohort, group
 
 
-def reference_cache(model, gradient_model, inputs):
+def reference_cache(model, gradient_model, inputs, on_reference=None):
     """Compute a single reference and diagnostics per sample before method dispatch."""
     cache = {}
     for row in inputs:
@@ -68,6 +68,8 @@ def reference_cache(model, gradient_model, inputs):
         stored = {k: v for k, v in vars(result).items() if k not in {"z", "trace"}}
         stored.update(sample_id=row["sample_id"], cohort=row["cohort"], t=t, z=result.z.tolist(),
                       accepted=result.accepted, reference_diagnostic_seconds=perf_counter() - started)
+        if on_reference is not None:
+            on_reference(stored)
         cache[row["sample_id"]] = (result, w, gradient, stored)
     return cache
 
@@ -115,7 +117,7 @@ def evaluate_batch(model, gradient_model, method, group, solution, references):
     return sample_rows, aggregate
 
 
-def smoke(model_root, inputs, device, dtype):
+def smoke(model_root, inputs, device, dtype, *, batch_plan=batches, observer=None, warmup=False):
     sample_rows, batch_rows, reference_rows, checkpoints = [], [], [], {}
     for name in CHECKPOINT_METHODS:
         path = model_root / name / "seed_42" / "model.pt"
@@ -126,15 +128,33 @@ def smoke(model_root, inputs, device, dtype):
         checkpoints[name] = {"path": path.as_posix(), "sha256": sha256(path.read_bytes()).hexdigest(),
                              "completed_updates": checkpoint.next_iteration, "configuration": checkpoint.config}
         identity = {"checkpoint": name, "device": str(device), "dtype": str(dtype)}
-        references = reference_cache(diagnostic_model, gradient_model, inputs)
+        def on_reference(row):
+            if observer is not None:
+                observer("reference", identity | row)
+
+        if observer is not None:
+            observer("checkpoint", identity | checkpoints[name])
+        references = reference_cache(diagnostic_model, gradient_model, inputs, on_reference)
         reference_rows.extend(identity | item[3] for item in references.values())
         methods = [method for method in production.METHODS
                    if checkpoint.amortizer is not None or method not in production.AMORTIZED]
-        for layout, cohort, group in batches(inputs):
+        if warmup:
+            started = perf_counter()
+            for method in methods:
+                result = production.solve_production(
+                    checkpoint, method, torch.zeros((2, 2), device=device, dtype=dtype),
+                    torch.full((2,), 0.25, device=device, dtype=dtype),
+                )
+                if result.z is None or not result.z.isfinite().all().item():
+                    raise RuntimeError(f"{name}/{method} warmup failed: {result.work['error']}")
+            if observer is not None:
+                observer("warmup", identity | {"seconds": perf_counter() - started, "calls": len(methods)})
+        for batch_index, (layout, cohort, group) in enumerate(batch_plan(inputs)):
             xt = torch.tensor([row["xt"] for row in group], device=device, dtype=dtype)
             times = torch.tensor([row["t"] for row in group], device=device, dtype=dtype)
             ids = [row["sample_id"] for row in group]
-            for method in methods:
+            offset = batch_index % len(methods) if warmup else 0
+            for method in methods[offset:] + methods[:offset]:
                 label = identity | {"solver": method, "layout": layout, "cohort": cohort,
                                     "batch_id": f"{layout}-{cohort}-{ids[0]}"}
                 solution = production.solve_production(checkpoint, method, xt, times)
@@ -142,8 +162,11 @@ def smoke(model_root, inputs, device, dtype):
                 samples, aggregate = evaluate_batch(diagnostic_model, gradient_model, method, group, solution, references)
                 diagnostic_seconds = perf_counter() - started
                 sample_rows.extend(label | sample for sample in samples)
-                batch_rows.append(label | {"sample_ids": ids, "batch_size": len(ids),
-                                           "diagnostic_seconds": diagnostic_seconds} | solution.work | aggregate)
+                work = label | {"sample_ids": ids, "batch_size": len(ids),
+                                "diagnostic_seconds": diagnostic_seconds} | solution.work | aggregate
+                batch_rows.append(work)
+                if observer is not None:
+                    observer("call", {"batch": work, "samples": [label | sample for sample in samples]})
     return sample_rows, batch_rows, reference_rows, checkpoints
 
 

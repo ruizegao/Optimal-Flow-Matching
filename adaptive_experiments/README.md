@@ -1,5 +1,20 @@
 # OFM inverse experiments
 
+## Run the frozen Gaussian baseline
+
+The CUDA feasibility pilot runs one seed and the complete endpoint cohort. Use its timing and peak memory before launching the full three-seed CUDA and smaller CPU correctness designs. The runner uses one shared budget of at most 1,800 seconds. It writes inputs and configuration before solving and flushes observed records to `progress.jsonl`, including if interrupted.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p 'test_adaptive_*.py' -v
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_baseline --profile pilot --budget-seconds 480
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_baseline --profile baseline --budget-seconds 1800
+# Following completion, set $run to the new frozen-baseline-* directory printed by the runner.
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.analyze_baseline $run
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.plot_baseline $run
+```
+
+The analysis creates per-device summary CSVs, and plotting creates a separate figure directory. The two commands refuse to overwrite their outputs. See the [baseline research report](../docs/research/frozen-baseline-results.md) for controls, reported findings and limitations.
+
 ## Run the paired frozen-model smoke
 
 This smoke uses the two published Gaussian checkpoints and their applicable production solver arms. References and outer-gradient diagnostics use CPU float64. Run the CPU check first, then the separate CUDA float32 check.
