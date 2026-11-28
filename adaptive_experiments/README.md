@@ -1,5 +1,22 @@
 # Analytical quadratic OFM inverse experiments
 
+## Validate published Gaussian checkpoints
+
+The protected loader reconstructs the frozen Gaussian ICNN and its matching amortizer when present. It loads onto CPU with `weights_only=True` before moving to the requested device and dtype. Input-coordinate differentiation remains enabled. The CLI reports hashes, run configuration, and local derivative checks without running inverse optimization.
+
+```powershell
+$paths = @(Get-ChildItem cc_experiments/results/*/seed_42/model.pt | ForEach-Object { $_.FullName })
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.checkpoints --device cpu --dtype float64 @paths
+$pair = @('cc_experiments/results/plain/seed_42/model.pt', 'cc_experiments/results/mlp-retry/seed_42/model.pt')
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.checkpoints --device cuda --dtype float64 @pair
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.checkpoints --device cuda --dtype float32 @pair
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p 'test_adaptive_*.py' -v
+```
+
+See the [checkpoint validation report](../docs/research/published-checkpoint-validation.md) for results and limits.
+
+## Run the quadratic experiments
+
 Run from the repository root in PowerShell with the approved environment.
 
 ```powershell
