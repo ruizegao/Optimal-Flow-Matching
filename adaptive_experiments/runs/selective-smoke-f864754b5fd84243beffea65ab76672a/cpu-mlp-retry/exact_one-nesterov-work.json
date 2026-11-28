@@ -1,0 +1,15 @@
+{
+  "solver_seconds": 0.0007487982511520386,
+  "warm_start_seconds": null,
+  "smoothness_seconds": 0.06088300049304962,
+  "psi_l": 90.45691345503565,
+  "smoothness_probe_points": 2,
+  "error": "ValueError: Nesterov requires 0 <= t <= 1 and finite, positive interpolated curvature. Use a positive psi_m for t=1.",
+  "end_to_end_seconds": 0.061718398705124855,
+  "gradient_status": "unavailable",
+  "gradient_pair_count": 0,
+  "gradient_scope": "none",
+  "diagnostic_seconds": 0.00013980083167552948,
+  "solved_rows": 1,
+  "scored_rows": 1
+}

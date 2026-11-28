@@ -1,0 +1,95 @@
+{
+  "initial": {
+    "wrapper_calls": 2,
+    "closure_evaluations": 4,
+    "optimizer_iterations": 2,
+    "gradient_calls": 5,
+    "gradient_samples": 5,
+    "solver_seconds": 0.06280970014631748,
+    "eligible_rows": 1,
+    "warm_start_seconds": 0.0012609995901584625,
+    "warm_start_restarts": 0
+  },
+  "initial_assessment": {
+    "gradient_calls": 1,
+    "gradient_samples": 1,
+    "seconds": 0.015704099088907242
+  },
+  "refinement": {
+    "wrapper_calls": 1,
+    "closure_evaluations": 3,
+    "optimizer_iterations": 3,
+    "gradient_calls": 5,
+    "gradient_samples": 5,
+    "solver_seconds": 0.04076500050723553
+  },
+  "rounds": [
+    {
+      "selected": [
+        0
+      ],
+      "wrapper_calls": 1,
+      "closure_evaluations": 3,
+      "optimizer_iterations": 3,
+      "gradient_calls": 4,
+      "gradient_samples": 4,
+      "solver_seconds": 0.04076500050723553,
+      "eligible_rows": 1,
+      "assessment_seconds": 0.014291400089859962,
+      "assessment_gradient_calls": 1,
+      "assessment_gradient_samples": 1,
+      "nonfinite_restarts": 0,
+      "safety_restarts": 0,
+      "newly_accepted": 1,
+      "replaced": 1,
+      "nonfinite_trials": 0,
+      "unresolved": 0
+    }
+  ],
+  "termination": "all_accepted",
+  "unresolved": 0,
+  "initial_status": [
+    "residual_above_threshold"
+  ],
+  "initial_residual": [
+    0.003646590863482558
+  ],
+  "initial_coordinates": [
+    [
+      -0.43179064989089966,
+      2.8536429405212402
+    ]
+  ],
+  "final_residual": [
+    1.7011488282886753e-05
+  ],
+  "target": [
+    0.001
+  ],
+  "roundoff_scale": [
+    3.6942910064344675e-06
+  ],
+  "accepted": [
+    true
+  ],
+  "solver_seconds": 0.10357470065355301,
+  "warm_start_seconds": 0.0012609995901584625,
+  "assessment_seconds": 0.029995499178767204,
+  "end_to_end_seconds": 0.145253399387002,
+  "assessment_and_management_seconds": 0.04041769914329052,
+  "overshoot": {
+    "closure_evaluations": 0,
+    "gradient_samples": 0
+  },
+  "wrapper_calls": 3,
+  "closure_evaluations": 7,
+  "optimizer_iterations": 5,
+  "gradient_calls": 11,
+  "gradient_samples": 11,
+  "gradient_status": "unavailable",
+  "gradient_pair_count": 0,
+  "gradient_scope": "none",
+  "diagnostic_seconds": 0.09532910026609898,
+  "solved_rows": 1,
+  "scored_rows": 1
+}

@@ -1,0 +1,73 @@
+{
+  "initial": {
+    "wrapper_calls": 2,
+    "closure_evaluations": 6,
+    "optimizer_iterations": 4,
+    "gradient_calls": 7,
+    "gradient_samples": 7,
+    "solver_seconds": 0.19523559883236885,
+    "eligible_rows": 1,
+    "warm_start_seconds": 8.590146899223328e-05,
+    "warm_start_restarts": 0
+  },
+  "initial_assessment": {
+    "gradient_calls": 1,
+    "gradient_samples": 1,
+    "seconds": 0.028243400156497955
+  },
+  "refinement": {
+    "wrapper_calls": 0,
+    "closure_evaluations": 0,
+    "optimizer_iterations": 0,
+    "gradient_calls": 0,
+    "gradient_samples": 0,
+    "solver_seconds": 0
+  },
+  "rounds": [],
+  "termination": "all_accepted",
+  "unresolved": 0,
+  "initial_status": [
+    "stationarity_met"
+  ],
+  "initial_residual": [
+    0.00061805916327575
+  ],
+  "initial_coordinates": [
+    [
+      -0.28803213442487824,
+      2.456893483182927
+    ]
+  ],
+  "final_residual": [
+    0.00061805916327575
+  ],
+  "target": [
+    0.001
+  ],
+  "roundoff_scale": [
+    6.881578876158728e-15
+  ],
+  "accepted": [
+    true
+  ],
+  "solver_seconds": 0.19523559883236885,
+  "warm_start_seconds": 8.590146899223328e-05,
+  "assessment_seconds": 0.028243400156497955,
+  "end_to_end_seconds": 0.2241399995982647,
+  "assessment_and_management_seconds": 0.02881849929690361,
+  "overshoot": {
+    "closure_evaluations": 0,
+    "gradient_samples": 0
+  },
+  "wrapper_calls": 2,
+  "closure_evaluations": 6,
+  "optimizer_iterations": 4,
+  "gradient_calls": 8,
+  "gradient_samples": 8,
+  "gradient_status": "unavailable",
+  "gradient_pair_count": 0,
+  "gradient_scope": "none",
+  "diagnostic_seconds": 0.07961720041930676,
+  "solved_rows": 1,
+  "scored_rows": 1
+}

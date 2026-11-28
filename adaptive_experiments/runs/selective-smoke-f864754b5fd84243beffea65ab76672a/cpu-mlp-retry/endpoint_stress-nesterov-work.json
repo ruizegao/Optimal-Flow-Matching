@@ -1,0 +1,32 @@
+{
+  "solver_seconds": 16.111578600481153,
+  "warm_start_seconds": null,
+  "smoothness_seconds": 0.0720151998102665,
+  "psi_l": 90.45691345503565,
+  "smoothness_probe_points": 5,
+  "error": "",
+  "optimizer_iterations": null,
+  "nesterov_rounds": 300,
+  "nesterov_updates": 601,
+  "gradient_evaluation_calls": 600,
+  "gradient_samples": 1202,
+  "cap_hit": true,
+  "nesterov_updates_per_row": [
+    0,
+    1,
+    300,
+    300
+  ],
+  "end_to_end_seconds": 16.183785701170564,
+  "gradient_status": "ok",
+  "candidate_gradient_l2": 49.55588410963041,
+  "reference_gradient_l2": 45.01378741600785,
+  "gradient_error_l2": 4.567276763040079,
+  "gradient_relative_l2": 0.10146395194055276,
+  "gradient_cosine": 0.9999485867982478,
+  "gradient_pair_count": 4,
+  "gradient_scope": "full_batch",
+  "diagnostic_seconds": 0.7538252007216215,
+  "solved_rows": 4,
+  "scored_rows": 4
+}

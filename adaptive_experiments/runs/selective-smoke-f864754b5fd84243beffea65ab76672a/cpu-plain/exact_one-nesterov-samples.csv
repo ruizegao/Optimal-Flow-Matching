@@ -1,0 +1,2 @@
+sample_id,t,initial,returned_z,reference_z,retry_initial,solver_status,reference_status,reference_accepted,reference_solution_bound,nesterov_updates,ihv_error_l2,postcheck_residual_inf_met,finite,diagnostic_status,gradient_status,inverse_gate,gradient_gate
+8,1.0,"[-0.28603776053999264, 3.8631633110952963]",,"[-0.2874827581916439, 2.456119496635871]",,solver_exception,stationary_uncertified,False,,,,,False,missing_or_nonfinite_coordinates,unavailable,,

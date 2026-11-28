@@ -1,0 +1,1 @@
+{"path": "cc_experiments\\results\\mlp\\seed_42\\spikes\\iter_016469.pt", "sha256": "ae97c7ebd7034d4e6535aee621eeaa01423f25e7f8bb7dcc347e061b8754b882", "iteration": 16469, "previous_replay": "adaptive_experiments\\runs\\spike-replay-1f30445c1ccd4c6dbcc2dc3cafd1e2ac", "device": "cuda", "dtype": "torch.float32", "scored_ids": [554, 455, 1006, 124, 0, 598, 382, 451]}

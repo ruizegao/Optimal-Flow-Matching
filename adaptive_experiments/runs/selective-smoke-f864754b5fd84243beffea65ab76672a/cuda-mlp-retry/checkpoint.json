@@ -1,0 +1,1 @@
+{"path": "cc_experiments\\results\\mlp-retry\\seed_42\\model.pt", "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572", "iteration": 30000, "device": "cuda", "dtype": "torch.float32"}

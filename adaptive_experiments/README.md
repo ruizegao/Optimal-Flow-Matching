@@ -95,3 +95,15 @@ From the repository root with the project virtual environment:
 ```
 
 The replay writes each completed call into a fresh run directory. Full production solves retain the archived 1,024-row layout. Reference and gradient diagnostics are limited to the recorded subset.
+
+## Accuracy-aware selective refinement smoke
+
+Run from the repository root with the existing environment. Outputs go to a fresh run directory.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p "test_adaptive_*.py"
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.run_selective --profile both
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.plot_selective adaptive_experiments/runs/<selective-smoke-directory>
+```
+
+See [selective refinement validation](../docs/research/selective-refinement-validation.md) for the threshold, budget, and measurement definitions.

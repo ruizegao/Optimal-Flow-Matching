@@ -1,0 +1,18 @@
+{
+  "wrapper_calls": 2,
+  "closure_evaluations": 6,
+  "optimizer_iterations": 4,
+  "gradient_calls": 7,
+  "gradient_samples": 7,
+  "solver_seconds": 0.19562209956347942,
+  "eligible_rows": 1,
+  "warm_start_seconds": 0.0001082010567188263,
+  "warm_start_restarts": 0,
+  "end_to_end_seconds": 0.19619089923799038,
+  "gradient_status": "unavailable",
+  "gradient_pair_count": 0,
+  "gradient_scope": "none",
+  "diagnostic_seconds": 0.08675139956176281,
+  "solved_rows": 1,
+  "scored_rows": 1
+}

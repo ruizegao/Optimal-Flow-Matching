@@ -1,0 +1,33 @@
+{
+  "profile": "both",
+  "seed": 9201,
+  "budget": {
+    "rounds": 2,
+    "wrapper_calls": 2,
+    "closure_evaluations": 70,
+    "gradient_samples": 12000
+  },
+  "revision": "06da6c9a1432e46f77853d904e65ce08b142fdba",
+  "policies": [
+    {
+      "kind": "fixed",
+      "threshold": 0.001
+    },
+    {
+      "kind": "time_scaled",
+      "threshold": 0.1
+    }
+  ],
+  "python": "3.12.6",
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "source_sha256": {
+    "accuracy_policy.py": "aa55762731cc17983d1799b61327358d95298d8250cc42bb1890dbf9bc3a9dcc",
+    "selective.py": "66608ce28f892b5fd1fdf4efa92fa966927e7bad1d76eadb89c97b157ae52732",
+    "run_selective.py": "27dcbc4e3de3c479c4867000a4ca475a1a638fdeb9460579cb49edd6fdfa7e35",
+    "production.py": "f1c321c1ba0b3739ef6574d6843fb40c1bf116b7b8e1abc9c6bb58e59f1a194e",
+    "fidelity.py": "322fce67c80ce42b655d128193ca5c7120232ce9d33c34dcbb5390b2ee78cd91",
+    "reference.py": "112a4f4055eea5842679b426976e7a1f3c07b071d21a9e6061d82d5c794b8681"
+  }
+}

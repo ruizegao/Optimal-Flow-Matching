@@ -1,0 +1,1 @@
+{"path": "cc_experiments\\results\\plain\\seed_42\\model.pt", "sha256": "eda2d68090be6ae8d7270c837e2630b6d1da5845570270b83dc4ccdf24b420af", "iteration": 30000, "device": "cpu", "dtype": "torch.float64"}
