@@ -1,0 +1,115 @@
+{
+  "git_commit": "f5fbf0b14c5a1393a6dad70a32aad02797e1c064",
+  "source_sha256": {
+    "adaptive_experiments/run_baseline.py": "417979245835949b8ae7be1311b9270922b125fc7be5624f288bae63dac6b0ae",
+    "adaptive_experiments/run_frozen.py": "d474262511a16cc9a2c0f03726c473786c21737fba9948c32aa251dc5f202e12",
+    "adaptive_experiments/production.py": "f1c321c1ba0b3739ef6574d6843fb40c1bf116b7b8e1abc9c6bb58e59f1a194e",
+    "adaptive_experiments/fidelity.py": "322fce67c80ce42b655d128193ca5c7120232ce9d33c34dcbb5390b2ee78cd91",
+    "adaptive_experiments/reference.py": "112a4f4055eea5842679b426976e7a1f3c07b071d21a9e6061d82d5c794b8681",
+    "adaptive_experiments/checkpoints.py": "86f138b03dd345420963c687f4df5474128701acc20febf14e7beaf2d898d94e",
+    "adaptive_experiments/output.py": "0d8fe80ece494d9155d22e56b6165f601c2640bc53639e6db629c9a0fda00104",
+    "ofmsrc/inverse.py": "abdea1fac20dbb882083b315523a2e1c1c95ad9894a96c63c65ef657b65d8978",
+    "ofmsrc/model_tools.py": "c366ad527fed1ccec09434223da16376c72a518358e2d51b5a378342211c6807",
+    "ofmsrc/icnn/icnn_cpf.py": "134edc0418ecef4541933d02a4584276cb72374155f6544edffdab6a8cff485d"
+  },
+  "inputs_sha256": "2f2b61983c4789298bc84d40c3b65e0dceef7acd642d46894b466360197671ed",
+  "sample_seeds": [
+    9110
+  ],
+  "sample_count_per_seed": 4,
+  "stress_seed": 9190,
+  "stress_times": [
+    0.0,
+    1e-09,
+    0.99,
+    0.9999999403953552,
+    1.0
+  ],
+  "time_bins": [
+    0,
+    0.1,
+    0.5,
+    0.9,
+    0.99,
+    1.0
+  ],
+  "batch_sizes": [
+    1,
+    4
+  ],
+  "python": "3.12.6",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.12.1+cu126",
+  "cuda_build": "12.6",
+  "device": "cpu",
+  "dtype": "torch.float64",
+  "cpu_threads": 1,
+  "checkpoint_paths": {
+    "plain": "cc_experiments\\results\\plain\\seed_42\\model.pt",
+    "mlp-retry": "cc_experiments\\results\\mlp-retry\\seed_42\\model.pt"
+  },
+  "reference_device": "cpu",
+  "reference_dtype": "torch.float64",
+  "reference": {
+    "residual_tol": 1e-11,
+    "solution_bound_tol": 1e-08,
+    "velocity_bound_tol": 1e-07,
+    "delta": 1e-05,
+    "max_iterations": 50,
+    "max_backtracks": 24,
+    "curvature_floor_ratio": 1e-12,
+    "sufficient_decrease": 0.0001
+  },
+  "diagnostic_device": "cpu",
+  "diagnostic_dtype": "torch.float64",
+  "eps": 1e-05,
+  "gradient_norm_floor": 1e-14,
+  "production": {
+    "lbfgs_tolerance": 0.01,
+    "lbfgs_cap": 10,
+    "retry_displacement": 25.0,
+    "nesterov_tolerance": 0.1,
+    "nesterov_cap": 300,
+    "nesterov_probe_count_before_origin": 15,
+    "hessian_chunk": 128
+  },
+  "timing": "one warmup per method/checkpoint, solver order rotated by batch, wall clock with CUDA synchronization",
+  "checkpoints": {
+    "plain": {
+      "path": "cc_experiments/results/plain/seed_42/model.pt",
+      "sha256": "eda2d68090be6ae8d7270c837e2630b6d1da5845570270b83dc4ccdf24b420af",
+      "completed_updates": 30000,
+      "configuration": {
+        "method": "plain",
+        "seed": 42,
+        "batch_size": 1024,
+        "width": 1024,
+        "hessian_chunk": 128,
+        "pretrain_steps": 200,
+        "tolerance": 0.01,
+        "retry_displacement": 25.0,
+        "t_min": 0.01,
+        "t_max": 0.85,
+        "trace_inverse": false
+      }
+    },
+    "mlp-retry": {
+      "path": "cc_experiments/results/mlp-retry/seed_42/model.pt",
+      "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572",
+      "completed_updates": 30000,
+      "configuration": {
+        "method": "mlp-retry",
+        "seed": 42,
+        "batch_size": 1024,
+        "width": 1024,
+        "hessian_chunk": 128,
+        "pretrain_steps": 200,
+        "tolerance": 0.01,
+        "retry_displacement": 25.0,
+        "t_min": 0.01,
+        "t_max": 0.85,
+        "trace_inverse": false
+      }
+    }
+  }
+}
