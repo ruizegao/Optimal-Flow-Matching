@@ -20,7 +20,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ofmsrc.icnn import ICNN2CPF
 from ofmsrc.ihv import BruteforceIHVParams, ofm_ihv_bruteforce
-from ofmsrc.inverse import TorchlbfgsInvParams, ofm_inverse
+from ofmsrc.inverse import NewtonCGInvParams, TorchlbfgsInvParams, batched_cg, ofm_inverse
 from ofmsrc.model_tools import id_pretrain_model
 from ofmsrc.tools import EMA, freeze_context
 
@@ -34,6 +34,8 @@ METHODS = {
     'restricted': {'restricted': True},
     'restricted-wolfe': {'restricted': True, 'wolfe': True},
     'cap1000': {'cap': 1000},
+    # Experimental: per-sample Newton-CG inverse; the implicit gradient H^-1 v reuses its final graph.
+    'newton': {'newton': True},
 }
 EPS = 1e-5
 CENTERS = torch.tensor([
@@ -56,6 +58,7 @@ class Config:
     t_min: float = .01
     t_max: float = .85
     trace_inverse: bool = False
+    strong_convexity: float = 0.  # Psi <- Psi_net + m/2 |x|^2, so Hess Psi >= m I
 
 
 class Batches:
@@ -92,9 +95,23 @@ def save_atomic(payload, path):
     os.replace(tmp, path)
 
 
-def new_model(width, batch_size, device, initialized):
-    return ICNN2CPF(dim=2, dimh=width, num_hidden_layers=2, batch_size=batch_size,
-                    actnorm_initialized=initialized).to(device)
+class StronglyConvexICNN2CPF(ICNN2CPF):
+    """ICNN2CPF plus m/2 |x|^2. The ICNN part is convex and its only linear term is a plain
+    linear layer, so it cannot cancel the quadratic: Hess Psi >= m I everywhere, and in the
+    implicit gradient H = (1-t) I + t Hess Psi has smallest eigenvalue >= (1-t) + t m."""
+
+    def __init__(self, strong_convexity, **kwargs):
+        super().__init__(**kwargs)
+        self.strong_convexity = strong_convexity
+
+    def forward(self, x):
+        return super().forward(x) + .5 * self.strong_convexity * x.square().sum(-1, keepdim=True)
+
+
+def new_model(width, batch_size, device, initialized, strong_convexity=0.):
+    kwargs = dict(dim=2, dimh=width, num_hidden_layers=2, batch_size=batch_size, actnorm_initialized=initialized)
+    model = StronglyConvexICNN2CPF(strong_convexity, **kwargs) if strong_convexity else ICNN2CPF(**kwargs)
+    return model.to(device)
 
 
 class Trainer:
@@ -105,7 +122,8 @@ class Trainer:
         self.interval = (config.t_min, config.t_max) if options.get('restricted') else None
         self.data = Batches(config.seed)
         torch.manual_seed(config.seed)
-        self.model = new_model(config.width, config.batch_size, self.device, state is not None)
+        self.model = new_model(config.width, config.batch_size, self.device, state is not None,
+                               config.strong_convexity)
         if state is None:
             scale = torch.full((2,), 4., device=self.device)
             sampler = torch.distributions.Normal(torch.zeros_like(scale), scale)
@@ -125,6 +143,9 @@ class Trainer:
             report_final_norms=True, report_solution=True,
             wolfe_retry_displacement=config.retry_displacement if options.get('retry') else None,
         )
+        if options.get('newton'):
+            self.inverse_params = NewtonCGInvParams(tolerance_grad=config.tolerance, max_iter=50,
+                                                    keep_hvp=True, report_solution=True)
         self.ihv_params = BruteforceIHVParams()
         self.amortizer = None
         if options.get('mlp'):
@@ -139,6 +160,10 @@ class Trainer:
             self.amortizer.to(self.device)
             self.amort_optimizer = torch.optim.Adam(self.amortizer.parameters(), lr=1e-3)
         self.next_iteration = 0
+        # Experimental replay arms (not part of Config, so existing checkpoints still resume).
+        self.refine_from = None   # polish the L-BFGS inverse with float64 Newton from this iteration on
+        self.clip_grad_norm = None  # clip the parameter gradient to this norm before Adam
+        self.arm_stats = {}
         self.compute_seconds = 0.
         self.recent = deque(maxlen=100)
         self.retries = 0
@@ -147,7 +172,8 @@ class Trainer:
             self.optimizer.load_state_dict(state['optimizer'])
             self.ema._step = state['next_iteration']
             if state['ema']:
-                self.ema.model_copies = [new_model(config.width, config.batch_size, self.device, True)
+                self.ema.model_copies = [new_model(config.width, config.batch_size, self.device, True,
+                                                   config.strong_convexity)
                                          for _ in self.ema.betas]
                 for model, weights in zip(self.ema.model_copies, state['ema']):
                     model.load_state_dict(weights)
@@ -194,6 +220,9 @@ class Trainer:
         started = time.perf_counter()
         stats = {}
         z = ofm_inverse(self.model, xt, t, params, stats) if inverse is None else inverse
+        self.arm_stats = {}
+        if inverse is None and self.refine_from is not None and self.next_iteration >= self.refine_from:
+            z = self.refine_inverse(batch, z)
         sync(self.device)
         inverse_time = time.perf_counter() - started
         v = 2 * (batch['X0'] - z) / (t[:, None] + EPS)
@@ -201,7 +230,24 @@ class Trainer:
         true_loss = sample_loss.mean().item()
 
         started = time.perf_counter()
-        if math.isfinite(true_loss):
+        hvp, hvp_rows = stats.pop('hvp', None), stats.pop('hvp_rows', None)
+        if hvp is not None and inverse is None and not self.arm_stats and math.isfinite(true_loss):
+            # Newton-CG kept the gradient graph at its solution: solve H^-1 v by CG with
+            # Hessian-vector products (exact in dim steps) instead of building Hessians.
+            lhs = v.detach().clone()
+            if hvp_rows.any():
+                lhs[hvp_rows] = batched_cg(hvp, v[hvp_rows].detach(), v.shape[1] + 2,
+                                           torch.full_like(t[hvp_rows], 1e-6))[0]
+            if (~hvp_rows).any():  # t < t_min: z = x_t, use the brute-force Hessian
+                with freeze_context(self.model):
+                    lhs[~hvp_rows] = ofm_ihv_bruteforce(self.model, z[~hvp_rows].detach().clone(),
+                                                        v[~hvp_rows].detach(), t[~hvp_rows], self.ihv_params)
+            del hvp
+            sync(self.device)
+            ihv_time = time.perf_counter() - started
+            rhs = self.model.push(z.detach())
+            proxy = (lhs * rhs).sum(1).mean()
+        elif math.isfinite(true_loss):
             # Chunk the expensive vmapped Hessian at the call site. The inverse
             # still uses the whole batch in one L-BFGS problem as in the notebook.
             size = self.config.hessian_chunk
@@ -221,6 +267,21 @@ class Trainer:
                     proxy=proxy, loss=proxy.item(), sample_loss=sample_loss.detach(),
                     t_inverse=inverse_time, t_ihv=ihv_time, t_amort=amort_time)
 
+    def refine_inverse(self, batch, z):
+        """Polish z with per-sample float64 damped Newton (never increases any residual)."""
+        from copy import deepcopy
+        from diagnose import refine
+        started = time.perf_counter()
+        model64 = deepcopy(self.model).double()
+        z64, _, residual, bound, *_ = refine(model64, batch, self.config.hessian_chunk, start=z, device=self.device)
+        z_new = z64.float()
+        sync(self.device)
+        self.arm_stats = dict(refine_seconds=time.perf_counter() - started,
+                              refine_certified_fraction=(bound <= 1e-6).float().mean().item(),
+                              refine_max_bound=bound.max().item(), refine_max_residual=residual.max().item(),
+                              refine_max_shift=(z_new - z).norm(dim=1).max().item())
+        return z_new
+
     def update(self, batch, step, teacher=None, track_update=False):
         if not (math.isfinite(step['true_loss']) and math.isfinite(step['loss'])):
             raise FloatingPointError('Non-finite OFM loss before Adam update')
@@ -232,6 +293,9 @@ class Trainer:
         if track_update:
             grad_norm = math.sqrt(sum(p.grad.detach().square().sum().item()
                                       for p in self.model.parameters() if p.grad is not None))
+        if self.clip_grad_norm is not None:
+            total = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.clip_grad_norm).item()
+            self.arm_stats.update(grad_norm_before_clip=total, clipped=int(total > self.clip_grad_norm))
         self.optimizer.step()
         self.model.convexify()
         if track_update:
@@ -364,8 +428,13 @@ def arguments():
     p.add_argument('--retry-displacement', type=float, default=25.)
     p.add_argument('--t-min', type=float, default=.01, help='Lower time bound for restricted methods')
     p.add_argument('--t-max', type=float, default=.85, help='Upper time bound for restricted methods')
+    p.add_argument('--strong-convexity', type=float, default=0., metavar='M',
+                   help='Add M/2 |x|^2 to the potential (Hessian bounded below by M)')
     p.add_argument('--trace-inverse', action='store_true', help='Record per-step residuals at additional cost')
     p.add_argument('--capture-iteration', type=int, help='Also capture this zero-based iteration')
+    p.add_argument('--refine-inverse-from', type=int, metavar='ITER',
+                   help='Experimental: polish each inverse with float64 Newton from this iteration on')
+    p.add_argument('--clip-grad-norm', type=float, help='Experimental: clip the parameter gradient norm')
     p.add_argument('--capture-range', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                    help='Also capture every iteration from FIRST to LAST (inclusive)')
     args = p.parse_args()
@@ -385,13 +454,15 @@ def train(args, directory):
     checkpoint = directory / 'ckpt.pt'
     profile = directory / 'profile.csv'
     state = torch.load(checkpoint, map_location='cpu', weights_only=False) if checkpoint.exists() else None
-    if state is not None and state['config'] != asdict(config):
+    if state is not None and asdict(Config(**state['config'])) != asdict(config):
         raise ValueError('Training settings differ from the checkpoint. Choose a new --output directory.')
     events = directory / 'spikes'
     maps = directory / 'maps'
     decisions = deque(csv_resume(profile, state['next_iteration'] if state is not None else 0),
                       maxlen=args.report_every)
     trainer = Trainer(config, args.device, state)
+    trainer.refine_from, trainer.clip_grad_norm = args.refine_inverse_from, args.clip_grad_norm
+    arms = directory / 'arms.csv' if (args.refine_inverse_from is not None or args.clip_grad_norm is not None) else None
     device = trainer.device
     if device.type == 'cuda':
         gpu = torch.cuda.get_device_properties(device)
@@ -439,6 +510,13 @@ def train(args, directory):
                 capture_overhead = time.perf_counter() - capture_started
                 print(f'Captured iteration {i}, true loss {step["true_loss"]:.5g}, ratio {ratio:.3g}, {event}')
             updates = trainer.update(batch, step, track_update=capture)
+            if arms is not None and trainer.arm_stats:
+                new = not arms.exists()
+                with arms.open('a', newline='') as fa:
+                    w = csv.DictWriter(fa, fieldnames=['iteration'] + sorted(trainer.arm_stats))
+                    if new:
+                        w.writeheader()
+                    w.writerow(dict(iteration=i, **trainer.arm_stats))
             sync(device)
             elapsed = time.perf_counter() - started - capture_overhead
             trainer.compute_seconds += elapsed

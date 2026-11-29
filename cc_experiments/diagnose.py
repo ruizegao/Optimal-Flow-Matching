@@ -15,15 +15,16 @@ from train import (Batches, Config, EPS, HELDOUT_SEED, Trainer, map_metrics, new
                    step_metrics, sync)
 
 
-def refine(model, batch, chunk, start=None):
+def refine(model, batch, chunk, start=None, device='cpu'):
     """Float64 damped Newton, with a strong-convexity bound for t < 1.
 
-    Starts from x_t unless `start` (one point per sample) is given.
+    Starts from x_t unless `start` (one point per sample) is given. `model` must be
+    float64 and on `device`.
     """
-    xt, x0, t = (batch[k].double().cpu() for k in ('Xt', 'X0', 't'))
+    xt, x0, t = (batch[k].double().to(device) for k in ('Xt', 'X0', 't'))
     model.eval().requires_grad_(False)
-    z = xt.clone() if start is None else start.detach().double().cpu().clone()
-    identity = torch.eye(z.shape[1], dtype=torch.float64)
+    z = xt.clone() if start is None else start.detach().double().to(device).clone()
+    identity = torch.eye(z.shape[1], dtype=torch.float64, device=device)
 
     def gradient(pos, target, ti):
         return (1 - ti[:, None]) * pos + ti[:, None] * model.push_nograd(pos.detach()) - target
@@ -159,7 +160,8 @@ def spike(args):
     batch = event['batch']
     weights = state['model'] if state is not None else event['model']
     width = weights['Wzs.0.weight'].shape[0]
-    model = new_model(width, len(batch['t']), 'cpu', True).double()
+    m = state['config'].get('strong_convexity', 0.) if state is not None else 0.
+    model = new_model(width, len(batch['t']), 'cpu', True, m).double()
     model.load_state_dict(weights)
     observed = event.get('z', batch.get('Z0'))
     z, summary, rows = refine_report(model, batch, observed, args.hessian_chunk)
@@ -227,7 +229,7 @@ def evaluate(args):
         weights = [('raw', state['model'])] + [(f'ema{beta}', w) for beta, w in zip((.999, .99), state['ema'])]
         arrays = dict(x0=batch['X0'].numpy(), x1=batch['X1'].numpy())
         for name, state_dict in weights:
-            model = new_model(config.width, args.size, 'cpu', True).double()
+            model = new_model(config.width, args.size, 'cpu', True, config.strong_convexity).double()
             model.load_state_dict(state_dict)
             summary = {} if args.no_refine else refine_report(model, batch, None, args.hessian_chunk)[1]
             prediction = model.push_nograd(heldout['X0'])

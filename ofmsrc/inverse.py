@@ -437,16 +437,167 @@ def ofm_inverse_torchoptim(
 ################
 # main function
 
+@dataclass
+class NewtonCGInvParams(InvMethodParamsGeneric):
+    """Per-sample truncated Newton-CG with Armijo backtracking (experimental).
+
+    The batch objective is a sum of independent per-sample strongly convex objectives
+        f_i(z) = t_i Psi(z) - <x_i, z> + (1 - t_i)/2 |z|^2,  grad = t_i grad Psi(z) + (1 - t_i) z - x_i,
+        Hessian H_i = t_i Hess Psi(z) + (1 - t_i) I  (>= (1 - t_i) I),
+    so every sample gets its own CG solve, step size and stopping test; converged samples
+    drop out of the active set. Hessian-vector products come from double backprop.
+    """
+
+    @property
+    def name(self):
+        return 'newtoncg'
+
+    tolerance_grad: float = 1e-4  # per-sample stop when max|grad_i| <= this (the L-BFGS tolerance_grad norm)
+    max_iter: int = 50  # Newton iterations
+    cg_max_iter: Optional[int] = None  # default: dimension (exact solve in exact arithmetic)
+    cg_forcing: float = .5  # CG stops at |r| <= min(cg_forcing, sqrt|g|) |g|
+    armijo: float = 1e-4
+    max_backtracks: int = 30
+    t_min: float = 1e-5
+    initial_guess: Optional[torch.Tensor] = None
+    report_solution: bool = False
+    keep_hvp: bool = False  # stats['hvp'](u) = H(z*) u at the returned points, reusing the final gradient graph
+
+
+def _newton_value_grad(model, z, xt, t, create_graph):
+    z = z.detach().requires_grad_(True)
+    with torch.enable_grad():
+        f = t[:, 0] * model(z)[:, 0] - (xt * z).sum(1) + (1. - t[:, 0]) / 2. * (z * z).sum(1)
+        g = torch.autograd.grad(f.sum(), z, create_graph=create_graph)[0]
+    return z, f.detach(), g
+
+
+def batched_cg(hvp, b, max_iter, rtol):
+    """Solve H_i x_i = b_i for every row i with its own CG coefficients. Returns x and #HVP calls."""
+    x = torch.zeros_like(b)
+    r, p = b.clone(), b.clone()
+    rs = (r * r).sum(1)
+    target = (rtol * b.norm(dim=1)) ** 2
+    n_hvp = 0
+    tiny = torch.finfo(b.dtype).tiny
+    for _ in range(max_iter):
+        live = rs > target
+        if not live.any():
+            break
+        hp = hvp(p * live[:, None])
+        n_hvp += 1
+        php = (p * hp).sum(1)
+        alpha = torch.where(live & (php > 0), rs / php.clamp_min(tiny), torch.zeros_like(rs))
+        x = x + alpha[:, None] * p
+        r = r - alpha[:, None] * hp
+        rs_new = (r * r).sum(1)
+        beta = torch.where(live, rs_new / rs.clamp_min(tiny), torch.zeros_like(rs))
+        p = r + beta[:, None] * p
+        rs = torch.where(live, rs_new, rs)
+    return x, n_hvp
+
+
+def ofm_inverse_newtoncg(model, Xt, t, params, stats=None):
+    assert t.shape == (Xt.size(0), 1)
+    if stats is None:
+        stats = {}
+    started = time.perf_counter()
+    solution = Xt.clone()
+    eligible = t[:, 0] >= params.t_min
+    xt, tt = Xt[eligible], t[eligible]
+    z = (params.initial_guess.detach().to(Xt)[eligible] if params.initial_guess is not None else xt.clone())
+    n, dim = z.shape
+    cg_max = params.cg_max_iter or dim
+    iterations = torch.zeros(n, dtype=torch.long, device=Xt.device)  # Newton iterations per sample
+    active = torch.arange(n, device=Xt.device)
+    counts = dict(grad_passes=0, hvp_passes=0, value_passes=0, newton_iterations=0, backtracks=0)
+    for _ in range(params.max_iter):
+        za, f, g = _newton_value_grad(model, z[active], xt[active], tt[active], create_graph=True)
+        counts['grad_passes'] += 1
+        done = g.detach().abs().amax(1) <= params.tolerance_grad
+        if done.all():
+            active = active[:0]
+            break
+        keep = ~done
+        active, za_keep = active[keep], za
+        g_all = g
+
+        def hvp(u, keep=keep):
+            full = torch.zeros_like(g_all)
+            full[keep] = u
+            return torch.autograd.grad(g_all, za_keep, grad_outputs=full, retain_graph=True)[0][keep].detach()
+
+        gk = g.detach()[keep]
+        rtol = torch.minimum(torch.full_like(gk[:, 0], params.cg_forcing), gk.norm(dim=1).sqrt())
+        p, n_hvp = batched_cg(hvp, -gk, cg_max, rtol)
+        counts['hvp_passes'] += n_hvp
+        del g, g_all, za
+        # Per-sample backtracking. Where the predicted decrease of f is well above float32
+        # rounding of f, use strict Armijo on f. Near the solution, where changes in f drown in
+        # rounding, accept a step if it lowers the gradient norm instead (Newton is in its
+        # quadratic region there, so the full step is normally accepted at once).
+        fk, slope = f[keep], (gk * p).sum(1)
+        gk_norm = gk.norm(dim=1)
+        noise = 4 * torch.finfo(fk.dtype).eps * (fk.abs() + 1)
+        precise = -.5 * slope > 10 * noise
+        alpha = torch.ones_like(fk)
+        pending = torch.ones_like(fk, dtype=torch.bool)
+        z_base = z[active]
+        z_new = z_base.clone()
+        x_act, t_act = xt[active], tt[active]
+        for _ in range(params.max_backtracks + 1):
+            idx = pending.nonzero()[:, 0]
+            trial = z_base[idx] + alpha[idx, None] * p[idx]
+            _, f_trial, g_trial = _newton_value_grad(model, trial, x_act[idx], t_act[idx], create_graph=False)
+            counts['value_passes'] += 1
+            armijo = f_trial <= fk[idx] + params.armijo * alpha[idx] * slope[idx]
+            smaller = g_trial.norm(dim=1) < gk_norm[idx]
+            ok = torch.where(precise[idx], armijo, smaller)
+            z_new[idx[ok]] = trial[ok]
+            pending[idx[ok]] = False
+            if not pending.any():
+                break
+            alpha[idx[~ok]] *= .5
+            counts['backtracks'] += 1
+        # samples whose line search failed keep their point (they stay active)
+        z[active] = z_new.detach()
+        iterations[active] += 1
+        counts['newton_iterations'] += 1
+    # final residuals (and, optionally, a Hessian-vector product at the solution)
+    z_final, _, g = _newton_value_grad(model, z, xt, tt, create_graph=params.keep_hvp)
+    counts['grad_passes'] += 1
+    if params.keep_hvp:
+        stats['hvp'] = lambda u, g_graph=g: torch.autograd.grad(
+            g_graph, z_final, grad_outputs=u, retain_graph=True)[0].detach()
+        stats['hvp_rows'] = eligible
+    g = g.detach()
+    if Xt.is_cuda:
+        torch.cuda.synchronize()
+    norms = g.norm(dim=1)
+    solution[eligible] = z.detach()
+    stats.update(time=time.perf_counter() - started, time_diag=0., n_eligible=n,
+                 norms=norms, norms_max=norms.max().item() if n else 0., norms_mean=norms.mean().item() if n else 0.,
+                 max_abs_grad=g.abs().max().item() if n else 0., unconverged=len(active),
+                 steps=counts['newton_iterations'], inner_iterations=counts['newton_iterations'],
+                 func_evals=counts['grad_passes'] + counts['value_passes'],
+                 per_sample_iterations=iterations, **counts)
+    if params.report_solution:
+        stats['solution'] = solution.detach()
+    return solution.detach()
+
+
 INV_METHODS2SOLVERS = {
     'torchoptim': ofm_inverse_torchoptim,
     'torchlbfgs': ofm_inverse_torchlbfgs,
-    'manual': ofm_inverse_manual
+    'manual': ofm_inverse_manual,
+    'newtoncg': ofm_inverse_newtoncg,
 }
 
 INV_METHODS2PARAMCLASS = {
     'torchoptim': TorchoptimInvParams,
     'torchlbfgs': TorchlbfgsInvParams,
-    'manual': ManualInvParams
+    'manual': ManualInvParams,
+    'newtoncg': NewtonCGInvParams,
 }
 
 def ofm_inverse(
