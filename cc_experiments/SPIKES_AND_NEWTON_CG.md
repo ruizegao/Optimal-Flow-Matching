@@ -6,11 +6,14 @@ This branch (`ema-eval`) adds to the `cc_experiments` solver comparison. It answ
 2. **Do two engineering tricks stop them?** The tricks are a strongly convex potential and gradient clipping.
 3. **Is a per-sample Newton-CG inverse better than L-BFGS** on accuracy, wall-clock time and iteration count, without needing those tricks?
 
-**Status**
+**Status and plan**
 
-- Items 1 and 2 are done on the toy dataset.
-- Newton-CG has been benchmarked offline on toy and FFHQ batches, and smoke-tested in training.
-- The full training comparison is ready to run with `run_grid.py` (see [How to run](#how-to-run-the-planned-comparison)). It still needs a dedicated GPU: all the wall times below came from a shared server.
+- **Toy dataset (Eight Gaussians):** items 1 and 2 are done. These results are the motivation for the work; no more long toy runs are planned.
+- **FFHQ:** Newton-CG has been benchmarked offline and smoke-tested in training. The long experiment is two new runs on the cluster, compared against the existing nine FFHQ runs (seed 42, same GPU type):
+  1. `plain+m0.01+clipx10`: L-BFGS with both tricks, and nothing else changed;
+  2. `newton`: Newton-CG in place of L-BFGS, and no tricks.
+
+  See [Running the FFHQ experiment](#running-the-ffhq-experiment) for the commands.
 
 **How to judge a method.** A spike is a batch whose loss reaches at least 4× the median of the previous 100 batches. If a method produces such spikes, that counts against it. Clipping and strong convexity can hide spikes, so report every method both with and without them.
 
@@ -82,7 +85,8 @@ Results: toy dataset, `plain` L-BFGS, 30,000 iterations, trained from scratch.
 - Held-out W₂ is the sliced W₂ on a fixed held-out batch. A perfect map scores 0.13–0.27 on it, the 5–95% range of fresh target samples.
 - With M > 0 the map stayed inside that range for the whole run, and the inverse became much easier.
 - M = 0.1 did not hurt map quality, even though the true transport map has near-zero curvature between the eight modes.
-- The trick is **untested on FFHQ**.
+- The trick is **untested in FFHQ training**. On FFHQ it should matter much less. On your groupmate's trained FFHQ models (`plain`, `wolfe`), the Hessian's smallest eigenvalue at data points is already 0.14–0.37. `DenseICNN`'s quadratic skip connections keep the potential curved, so the flat directions behind the toy trigger don't appear. M = 0.01 sits well below that and should leave the map unchanged.
+- **FFHQ's inverse is hard for the opposite reason.** The largest eigenvalue reaches 332–2,343 near t = 1, so the problem is badly conditioned on the steep side, not the flat side. That matches L-BFGS's 54–77% cap hits there. Strong convexity doesn't help with that; Newton-CG does.
 
 ### Gradient clipping: `--clip-grad-norm C` or `--clip-grad-factor K`
 
@@ -168,73 +172,92 @@ All accuracy numbers are measured against a float64 reference: explicit-Hessian 
 ### What we expect, and what is still open
 
 - **More accurate, in fewer iterations.** Newton-CG is better on every model, and it alone gives the correct gradient where whole-batch L-BFGS fails. So it should remove stage 2 of the spike.
-- **It does not remove stage 1.** The outsized gradient at 16,462 is correct, and Newton-CG reproduces it faithfully. `newton` without strong convexity or clipping may still spike. That is what the planned runs test.
+- **It does not remove stage 1.** The outsized gradient at 16,462 is correct, and Newton-CG reproduces it faithfully, so on the toy dataset `newton` alone may still spike. On FFHQ stage 1 should be rare, because the potential has no flat directions (see [section 2](#2-engineering-tricks)). There, the question is whether accurate inverses and exact gradients improve the final loss and speed, against the tricks-only run.
 - **Use tolerance 1e-4, not 0.01.** At 0.01, Newton-CG stops each sample right at the tolerance. Its per-sample loss errors are then *larger* than L-BFGS's, because L-BFGS overshoots the tolerance on most samples. Going to 1e-4 costs about one more iteration.
 - **Wall time depends on the training phase.** Newton-CG is much faster on hard batches and late in training. Early, on the near-identity model, L-BFGS is cheaper per inverse, although it stops at a looser residual. Reusing the graph for H⁻¹v saves time in every phase.
 
 ### Timing caveat
 
-Every wall time here comes from a shared 4-GPU server. Another user's job running at the same time slowed L-BFGS by up to 10×: it synchronizes with the CPU at every iteration, so it suffers more than Newton-CG. Only the [idle-GPU table](#smoke-test-results) is a fair speed comparison. Redo the timings on a dedicated GPU.
+Every wall time here comes from a shared 4-GPU server. Another user's job running at the same time slowed L-BFGS by up to 10×: it synchronizes with the CPU at every iteration, so it suffers more than Newton-CG. Only the [idle-GPU table](#smoke-test-results) is a fair speed comparison. The cluster FFHQ runs use dedicated MIG slices, so their timings are clean.
 
-## How to run the planned comparison
+## Running the FFHQ experiment
 
-### Setup on a new machine
+`cc_experiments/run_ffhq.sh` is the SLURM script from the earlier FFHQ runs: same account, A100 1g.5gb MIG slice, 8 GB, 24 h, conda environment `ofm`, and data and outputs under `~/scratch/ofm_runs`. It now also accepts variants through `OFM_METHOD`. No new Python packages are needed.
 
-```bash
-git clone git@github.com:ruizegao/Optimal-Flow-Matching.git && cd Optimal-Flow-Matching
-git checkout ema-eval
-python -m pip install -r cc_experiments/requirements.txt  # install a torch build matching the CUDA driver first if needed
-python cc_experiments/ffhq.py ~/ofm_ffhq_data                     # FFHQ only
-```
-
-`ffhq.py` also downloads the test images and the ALAE decoder (about 1.6 GB), which are only used for rendering. Training needs only `latents.npy` and `age.npy`.
-
-### Training grid
-
-`run_grid.py` runs every variant × seed combination, one job per GPU slot. It forwards Ctrl-C to its jobs so each saves a checkpoint, and rerunning the same command resumes.
+**Submit both runs** from the repository root on the cluster:
 
 ```bash
-python cc_experiments/run_grid.py --gpus 0 --dry-run                     # list the commands
-python cc_experiments/run_grid.py --gpus 0 1 2 3 --seeds 42 43 44         # toy, 6 variants x 3 seeds
-python cc_experiments/run_grid.py --gpus 0 1 --seeds 42 43 44 \
-    --ffhq-data ~/ofm_ffhq_data                                          # FFHQ
+git fetch origin && git checkout ema-eval && git pull
+OFM_METHOD="plain+m0.01+clipx10 newton" sbatch --array=0-1 cc_experiments/run_ffhq.sh
 ```
 
-- **Default variants:** `plain newton plain+m0.01 newton+m0.01 plain+clipx10 newton+clipx10`. Others can be given with `--variants`, for example `wolfe` or `newton+m0.1`.
-- **Keep `--jobs-per-gpu 1`** (the default) so wall times are comparable. Jobs that share a GPU slow each other down unevenly.
-- **Output:** each run writes `<output>/<variant>/seed_<seed>/` with `profile.csv`, `ckpt.pt`, `snapshots/` (every 5,000 iterations) and `spikes/` (captured spike batches). The default output is `cc_experiments/runs/grid_toy` or `grid_ffhq`.
-- **Time:** a toy run takes about 40 (`newton`) to 80 (`plain`) minutes on an idle GPU. FFHQ `plain` is roughly 2–3 s per iteration late in training.
+- Array task 0 is `plain+m0.01+clipx10` and task 1 is `newton`, both seed 42.
+- Results go to `~/scratch/ofm_runs/ffhq/plain+m0.01+clipx10/seed_42/` and `~/scratch/ofm_runs/ffhq/newton/seed_42/`, next to the existing runs. Each run also gets `plots/` and `translations.png`.
+- `newton` uses tolerance 1e-4 by default. `clipx10` clips the gradient to 10× the median of the last 100 gradient norms.
 
-### Compare runs
+**If a run reaches the 24-hour limit:** SLURM sends `USR1` 5 minutes before the limit, and `train.py` saves a checkpoint and exits. The earlier `cap1000` run stopped this way at 23.9 h and was never resubmitted. Resubmit the same command to continue; a finished run exits within seconds. To check progress (on a login node, with the `ofm` environment active):
 
 ```bash
-python cc_experiments/compare_results.py cc_experiments/runs/grid_toy --output cc_experiments/runs/grid_toy/comparison
+python cc_experiments/run_grid.py --status --variants plain+m0.01+clipx10 newton --seeds 42 \
+    --output ~/scratch/ofm_runs/ffhq
 ```
 
-`run_summary.csv` has one row per run, and `method_summary.csv` gives the median for each variant. The columns that matter most here:
+**Compare with the existing FFHQ runs:**
+
+```bash
+python cc_experiments/compare_results.py ~/scratch/ofm_runs/ffhq/plain+m0.01+clipx10 \
+    ~/scratch/ofm_runs/ffhq/newton cc_experiments/ffhq_results \
+    --output ~/scratch/ofm_runs/ffhq/comparison_newton
+```
+
+`run_summary.csv` has one row per run, and `method_summary.csv` gives the median for each variant. The columns that matter most:
 
 | Question | Columns |
 | --- | --- |
 | Spikes | `spikes`, `first_spike_iteration`, `peak_true_loss`, `max_heldout_sliced_w2` |
+| Final quality | `tail_median_true_loss`, `heldout_sliced_w2` |
 | Accuracy | `p95_inverse_max_residual`, `cap_hit_fraction`, `mean_unconverged_samples` |
 | Iterations | `mean_inverse_iterations` (actual L-BFGS or Newton iterations), `mean_sample_newton_iterations` |
 | Wall time | `training_seconds`, `mean_iteration_ms`, `mean_inverse_ms`, and `t_ihv` in the profiles |
 | Tricks | `p99_grad_norm`, `max_grad_norm`, `clipped_fraction` |
-| Map quality | `heldout_sliced_w2` (final). For 2D maps: `python cc_experiments/plot_maps.py <run dir>` |
+
+**Things to know when reading the results**
+
+- **Wall time:** the new runs use the same GPU type as the existing ones, so the times are comparable. MIG slices also have their own compute, so other users' jobs don't distort them. The existing runs predate this branch, but their L-BFGS path is unchanged; the only addition is a gradient-norm measurement each iteration, which costs well under a millisecond.
+- **New columns:** the existing profiles don't have the gradient-norm, clipping or Newton-CG columns, so those fields are blank for them.
+- **Duration:** `plain` FFHQ took 23.6 h of training time on this slice. Late in training, Newton-CG solved the inverse 3× faster than L-BFGS and H⁻¹v 7× faster in the benchmark, but it is slower early on, so `newton` may still need one resubmission.
+- **One seed:** this is a single-seed comparison, like the existing runs. For variance, add seeds 43 and 44 for both new variants and for `plain`:
+
+  ```bash
+  OFM_METHOD="plain+m0.01+clipx10 newton" SEEDS="43 44" sbatch --array=0-3 cc_experiments/run_ffhq.sh
+  OFM_METHOD=plain SEEDS="43 44" sbatch --array=0-1 cc_experiments/run_ffhq.sh
+  ```
+- **Another user:** the script's `#SBATCH --output` line uses your groupmate's scratch path. Anyone else submitting should change it, or set `OFM_SCRATCH` to their own scratch directory.
 
 ### Solver benchmark on saved states
 
+`newton_benchmark.py` compares the solvers on saved training states: accuracy against a float64 reference, iterations, and wall time. It times the solvers in interleaved rounds (10 by default, median reported). Each row records the GPU's other processes and utilization just before the case, so throw away timing rows where those are nonzero. FFHQ cases need the data directory:
+
 ```bash
-python cc_experiments/newton_benchmark.py \
-    cc_experiments/results/plain/seed_42/spikes/iter_016468.pt \
-    cc_experiments/runs/grid_toy/plain/seed_42/snapshots/ckpt_0*.pt
 python cc_experiments/newton_benchmark.py cc_experiments/ffhq_results/*/seed_42/model.pt \
-    --ffhq-data ~/ofm_ffhq_data
+    --ffhq-data ~/scratch/ofm_runs/ffhq_data
+python cc_experiments/newton_benchmark.py cc_experiments/results/plain/seed_42/spikes/iter_016468.pt
 ```
 
-- It times the solvers in interleaved rounds (10 by default, median reported).
-- Each row records the GPU's other processes and utilization just before the case. Rows where those are nonzero should be thrown away for timing.
-- Snapshots from several training phases (early, middle, late) show how the trade-off between the solvers shifts.
+Runs started with `--snapshot-every N` keep checkpoints from several training phases; benchmark those to see how the trade-off shifts during training.
+
+### Toy demo (optional, any GPU machine)
+
+`run_grid.py` reproduces the toy results on a machine with local GPUs. It runs every variant × seed combination, one job per GPU by default so wall times stay comparable. Rerunning the same command resumes.
+
+```bash
+python cc_experiments/run_grid.py --gpus 0 --dry-run          # list the commands
+python cc_experiments/run_grid.py --gpus 0 1 --seeds 42 43   # 6 variants x 2 seeds
+python cc_experiments/compare_results.py cc_experiments/runs/grid_toy --output cc_experiments/runs/grid_toy/comparison
+python cc_experiments/plot_maps.py cc_experiments/runs/grid_toy/plain/seed_42   # 2D maps, raw vs EMA
+```
+
+A toy run takes about 40 (`newton`) to 80 (`plain`) minutes on an idle GPU.
 
 ## Files
 
@@ -242,7 +265,8 @@ python cc_experiments/newton_benchmark.py cc_experiments/ffhq_results/*/seed_42/
 | --- | --- |
 | `train.py` | Training. Adds `--method newton`, `--strong-convexity`, `--clip-grad-norm` / `--clip-grad-factor` and `--snapshot-every`. Logs the gradient norm and Newton-CG counters at every iteration, and evaluates raw and EMA weights on the held-out batch. |
 | `ofmsrc/inverse.py` | `NewtonCGInvParams`, `ofm_inverse_newtoncg` and `batched_cg` |
-| `run_grid.py` | Runs the variant × seed grid over a set of GPUs |
+| `run_ffhq.sh` | SLURM array script for FFHQ runs (Alliance), including the variants |
+| `run_grid.py` | Runs a variant × seed grid on local GPUs. `--status` reports progress; `--train-args` and `--run-name` serve `run_ffhq.sh`. |
 | `compare_results.py` | Tables and figures across runs. Now covers variants, iteration counts and gradient norms. |
 | `newton_benchmark.py` | Accuracy, iteration and timing comparison on saved states |
 | `diagnose.py` | Float64 reference inverse (`refine`), spike diagnosis, raw and EMA checkpoint evaluation |

@@ -229,7 +229,8 @@ def evaluate(args):
         weights = [('raw', state['model'])] + [(f'ema{beta}', w) for beta, w in zip((.999, .99), state['ema'])]
         arrays = dict(x0=batch['X0'].numpy(), x1=batch['X1'].numpy())
         for name, state_dict in weights:
-            model = new_model(config.width, args.size, 'cpu', True, config.strong_convexity).double()
+            model = new_model(config.width, args.size, 'cpu', True, config.strong_convexity,
+                              ffhq=config.ffhq_data is not None).double()
             model.load_state_dict(state_dict)
             summary = {} if args.no_refine else refine_report(model, batch, None, args.hessian_chunk)[1]
             prediction = model.push_nograd(heldout['X0'])

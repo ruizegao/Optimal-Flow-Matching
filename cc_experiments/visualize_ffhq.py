@@ -56,7 +56,7 @@ def visualize(checkpoint, device, data=None):
         raise ValueError(f'{checkpoint} is not an FFHQ run')
     data = data if data is not None else Path(config.ffhq_data)
     source, originals = heldout_faces(data)
-    model = new_model(config.width, config.batch_size, device, True, ffhq=True)
+    model = new_model(config.width, config.batch_size, device, True, config.strong_convexity, ffhq=True)
     model.load_state_dict(state['model'])
     model.eval().requires_grad_(False)
     mapped = model.push_nograd(source.to(device))

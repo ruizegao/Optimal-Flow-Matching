@@ -13,8 +13,12 @@ same command after an interruption continues where it stopped.
 For wall-clock comparisons use --jobs-per-gpu 1 on otherwise idle GPUs: jobs that share a GPU
 slow each other down unevenly.
 
+On a SLURM cluster use cc_experiments/run_ffhq.sh, which calls `--train-args` and `--run-name`
+to turn a variant into train.py arguments and its run directory name. `--status` shows progress.
+
 Examples (repository root):
-  python cc_experiments/run_grid.py --gpus 0 --dry-run
+  python cc_experiments/run_grid.py --list
+  python cc_experiments/run_grid.py --status --output $SCRATCH/ofm_grid_toy
   python cc_experiments/run_grid.py --gpus 0 1 2 3 --seeds 42 43 44
   python cc_experiments/run_grid.py --gpus 0 --ffhq-data ~/ofm_ffhq_data --variants plain newton
 Ctrl-C (or SIGTERM) stops every job after it saves a checkpoint.
@@ -50,6 +54,25 @@ def variant_args(variant):
     return args
 
 
+def run_name(variant):
+    """train.py's directory name for a variant (method, then tol, m, clip, clipx in that order)."""
+    method, *tricks = variant.split('+')
+    values = {}
+    for trick in tricks:
+        for prefix, _ in TRICKS:
+            if trick.startswith(prefix):
+                values[prefix] = float(trick[len(prefix):])
+                break
+    default_tol = 1e-4 if method == 'newton' else .01  # train.DEFAULT_TOLERANCE
+    name = method
+    if 'tol' in values and values['tol'] != default_tol:
+        name += f"+tol{values['tol']:g}"
+    for prefix in ('m', 'clip', 'clipx'):
+        if values.get(prefix):
+            name += f'+{prefix}{values[prefix]:g}'
+    return name
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--variants', nargs='+', default=DEFAULT_VARIANTS)
@@ -62,8 +85,15 @@ def main():
     p.add_argument('--snapshot-every', type=int, default=5000, help='Checkpoint copies kept for newton_benchmark.py')
     p.add_argument('--device', choices=('cuda', 'cpu'), default='cuda')
     p.add_argument('--dry-run', action='store_true', help='Print the commands without running them')
+    p.add_argument('--list', action='store_true', help='Print the numbered jobs')
+    p.add_argument('--status', action='store_true', help='Show how many iterations each job has completed')
+    p.add_argument('--train-args', metavar='VARIANT', help='Print the train.py arguments for VARIANT and exit')
+    p.add_argument('--run-name', metavar='VARIANT', help="Print VARIANT's run directory name and exit")
     p.add_argument('extra', nargs=argparse.REMAINDER, help='Arguments after -- go to every train.py call')
     args = p.parse_args()
+    if args.train_args or args.run_name:
+        print(' '.join(variant_args(args.train_args)) if args.train_args else run_name(args.run_name))
+        return
     extra = args.extra[1:] if args.extra[:1] == ['--'] else args.extra
     dataset = 'ffhq' if args.ffhq_data else 'toy'
     output = (args.output or HERE / 'runs' / f'grid_{dataset}').resolve()
@@ -78,6 +108,20 @@ def main():
     if args.dry_run:
         for name, command in jobs:
             print(name, ':', ' '.join(command))
+        return
+    if args.list:
+        for i, (name, _) in enumerate(jobs):
+            print(i, name)
+        print(f'{len(jobs)} jobs')
+        return
+    if args.status:
+        for i, ((name, _), (variant, seed)) in enumerate(zip(jobs, itertools.product(args.variants, args.seeds))):
+            profile = output / run_name(variant) / f'seed_{seed}' / 'profile.csv'
+            done = 0
+            if profile.exists():
+                lines = profile.read_text().strip().splitlines()
+                done = int(lines[-1].split(',', 1)[0]) + 1 if len(lines) > 1 else 0
+            print(f'{i:3d} {name:28s} {done:6d}/{args.iterations}' + ('  done' if done >= args.iterations else ''))
         return
 
     (output / 'logs').mkdir(parents=True, exist_ok=True)

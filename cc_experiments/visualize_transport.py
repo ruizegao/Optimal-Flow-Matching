@@ -73,7 +73,7 @@ def transport_maps(paths, source, dataset, seed):
             raise ValueError(f'{path} does not belong to the {dataset} dataset')
         if seed is not None and config.seed != seed:
             continue
-        model = new_model(config.width, config.batch_size, source.device, True, ffhq=ffhq)
+        model = new_model(config.width, config.batch_size, source.device, True, config.strong_convexity, ffhq=ffhq)
         model.load_state_dict(state['model'])
         model.eval().requires_grad_(False)
         points = model.push_nograd(source).cpu()
