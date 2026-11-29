@@ -80,13 +80,17 @@ def _local_hessian(model, z, t, identity):
 def solve_reference(
     model: nn.Module, xt: torch.Tensor, t: float, *, initial: torch.Tensor | None = None,
     options: ReferenceOptions = ReferenceOptions(),
+    potential_strong_convexity: float = 0.0,
 ) -> ReferenceResult:
     """Solve one inverse with a frozen CPU float64 scalar potential.
 
-    Error bounds assume convexity of the potential. Local eigenvalues describe
+    Supply a positive potential bound only when its global guarantee is known.
+    Local eigenvalues describe
     the returned Hessian and are never used as global curvature bounds.
     """
     started = perf_counter()
+    if not math.isfinite(potential_strong_convexity) or potential_strong_convexity < 0:
+        raise ValueError("Global potential curvature must be finite and nonnegative")
     if model.training or any(
         value.device.type != "cpu" or (value.is_floating_point() and value.dtype != torch.float64)
         or value.requires_grad for value in (*model.parameters(), *model.buffers())
@@ -110,12 +114,12 @@ def solve_reference(
         result.residual_l2 = result.residual_inf = result.solution_bound = result.ofm_v_error_bound = 0.0
         result.min_eigenvalue = result.max_eigenvalue = result.condition_number = 1.0
     elif torch.isfinite(z).all():
-        _iterate(model, xt, t, result, options)
+        _iterate(model, xt, t, result, options, (1 - t) + t * potential_strong_convexity)
     result.elapsed_seconds = perf_counter() - started
     return result
 
 
-def _iterate(model, xt, t, result, options):
+def _iterate(model, xt, t, result, options, global_curvature):
     identity = torch.eye(xt.numel(), dtype=xt.dtype)
 
     def evaluate(z):
@@ -134,8 +138,8 @@ def _iterate(model, xt, t, result, options):
         result.objective = value
         result.residual_l2 = norm
         result.residual_inf = residual.abs().max().item()
-        if t < 1:
-            result.solution_bound = norm / (1 - t)
+        if global_curvature > 0:
+            result.solution_bound = norm / global_curvature
             result.ofm_v_error_bound = 2 * result.solution_bound / (t + options.delta)
 
         result.min_eigenvalue = result.max_eigenvalue = result.condition_number = None
@@ -158,11 +162,11 @@ def _iterate(model, xt, t, result, options):
             result.condition_number = maximum / minimum
         spectrum_scale = max(abs(minimum), abs(maximum))
         roundoff = 32 * torch.finfo(xt.dtype).eps * max(1.0, spectrum_scale)
-        if minimum < (1 - t) - roundoff:
+        if minimum < global_curvature - roundoff:
             result.status = "curvature_violation"
             return
         if norm <= options.residual_tol:
-            if t == 1:
+            if global_curvature == 0:
                 result.status = "stationary_uncertified" if minimum > 0 else "endpoint_degenerate"
                 return
             if (result.solution_bound <= options.solution_bound_tol

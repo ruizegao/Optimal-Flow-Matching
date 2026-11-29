@@ -1,0 +1,28 @@
+﻿{
+  "checkpoint": "cc_experiments/results/mlp-retry/seed_42/model.pt",
+  "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572",
+  "practical_seeds": [9601, 9602],
+  "evaluation_seed": 8191,
+  "evaluation_rows": 1024,
+  "batch_size": 128,
+  "hessian_chunk": 128,
+  "pilot_steps": 8,
+  "horizons": [500, 300, 150, 75],
+  "eval_every": 25,
+  "budget_seconds": 5400,
+  "outer_adam_lr": 0.01,
+  "amortizer_adam_lr": 0.001,
+  "ema_betas": [0.999, 0.99],
+  "t_min": 0.00001,
+  "amortizer_target_residual_gate": 0.01,
+  "spike_factor": 4,
+  "spike_baseline_window": 100,
+  "arms": {
+    "original": {"tolerance": 0.01, "wrapper_cap": 10, "retry_displacement": 25.0},
+    "tight": {"tolerance": 0.0001, "wrapper_cap": 10, "retry_displacement": null},
+    "selective": {"id": "selective-time_scaled-0.01", "kind": "time_scaled", "threshold": 0.01,
+      "initial_tolerance": 0.01, "initial_cap": 10, "displacement_limit": 25.0,
+      "restart": "current", "rounds": 2, "wrapper_calls": 2, "closure_evaluations": 70,
+      "gradient_samples_per_row": 24}
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "status": "complete",
+  "checkpoint_step": 30000,
+  "wall_seconds": 121.21708619967103,
+  "peak_reserved_bytes": 44040192,
+  "peak_allocated_bytes": 30959104
+}

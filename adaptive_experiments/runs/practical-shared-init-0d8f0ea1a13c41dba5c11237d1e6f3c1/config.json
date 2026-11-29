@@ -1,0 +1,68 @@
+{
+  "checkpoint": "cc_experiments/results/mlp-retry/seed_42/model.pt",
+  "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572",
+  "practical_seeds": [
+    9611,
+    9612
+  ],
+  "evaluation_seed": 8191,
+  "evaluation_rows": 1024,
+  "batch_size": 128,
+  "hessian_chunk": 128,
+  "pilot_steps": 8,
+  "horizons": [
+    100,
+    75
+  ],
+  "eval_every": 25,
+  "budget_seconds": 5400,
+  "outer_adam_lr": 0.01,
+  "amortizer_adam_lr": 0.001,
+  "ema_betas": [
+    0.999,
+    0.99
+  ],
+  "t_min": 1e-05,
+  "amortizer_target_residual_gate": 0.01,
+  "spike_factor": 4,
+  "spike_baseline_window": 100,
+  "arms": {
+    "original": {
+      "tolerance": 0.01,
+      "wrapper_cap": 10,
+      "retry_displacement": 25.0
+    },
+    "tight": {
+      "tolerance": 0.0001,
+      "wrapper_cap": 10,
+      "retry_displacement": null
+    },
+    "selective": {
+      "id": "selective-time_scaled-0.01",
+      "kind": "time_scaled",
+      "threshold": 0.01,
+      "initial_tolerance": 0.01,
+      "initial_cap": 10,
+      "displacement_limit": 25.0,
+      "restart": "current",
+      "rounds": 2,
+      "wrapper_calls": 2,
+      "closure_evaluations": 70,
+      "gradient_samples_per_row": 24
+    }
+  },
+  "initialization_seed": 9610,
+  "pretrain_steps": 200,
+  "pretrain_lr": 0.01,
+  "pretrain_std": 4.0,
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "cumulative_time_before_start": 2010.4632098004222,
+  "primary": "adaptive_experiments\\runs\\practical-training-017ceac605b24d17a106e41112642ad6",
+  "ffhq": "adaptive_experiments\\runs\\practical-ffhq-157e75de5db84bca8726a2bfec7ad9a6",
+  "source_sha256": {
+    "adaptive_experiments/practical_training.py": "cefa2e9107694efa1a8fa8b270c59069d2c06291f6c8706dd0cf7ab4c67e4145",
+    "adaptive_experiments/practical_shared_init.py": "561855b6628b0ecf98ca41838594b8b0b0fc986075176b46a76e3f66321016fe",
+    "ofmsrc/model_tools.py": "c366ad527fed1ccec09434223da16376c72a518358e2d51b5a378342211c6807"
+  }
+}

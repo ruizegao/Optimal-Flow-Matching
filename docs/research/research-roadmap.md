@@ -32,3 +32,7 @@ Post-merge verification passed all eight adaptive experiment tests, `pip check`,
 ## Consolidated Gaussian evaluation
 
 The [evaluation protocol](gaussian-evaluation-protocol.md) separates threshold and budget development from untouched held-out draws, with explicit endpoint and failure-selected cohorts. The [results report](gaussian-evaluation-results.md) compares selective allocation with tighter fixed tolerance and whole-batch controls. Any training or higher-dimensional validation is a separate experiment.
+
+## Practical validation
+
+The [practical protocol](practical-validation-protocol.md) locks the Gaussian continuation arms using development data. See [practical results](practical-validation-results.md) for measured transfer and available latent-data coverage, and the [final synthesis](final-research-summary.md) for report and presentation figures.

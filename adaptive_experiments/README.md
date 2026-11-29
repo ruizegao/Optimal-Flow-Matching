@@ -123,3 +123,23 @@ If the paired core evaluation finishes with enough remaining budget, the separat
 ```powershell
 .\.venv\Scripts\python.exe -B -m adaptive_experiments.gaussian_scaling adaptive_experiments/runs/<gaussian-evaluation-directory>
 ```
+
+## Final practical validation
+
+```powershell
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.practical_training
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.analyze_practical adaptive_experiments/runs/<practical-training-directory>
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.ffhq_feasibility
+```
+
+Training uses fresh optimizers on a shared protected Gaussian checkpoint and retains the pilot prefix. The FFHQ feasibility command verifies the published checkpoint and uses constructed numerical test points only. See the [protocol](../docs/research/practical-validation-protocol.md).
+
+The matching FFHQ arrays are the two NumPy files listed in the teammate's dataset module. The feasibility and paired checks require no image or rendering assets. After acquiring the listed arrays into the ignored cache, run:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.practical_ffhq --cache .cache/ofm-ffhq --training-run adaptive_experiments/runs/<practical-training-directory>
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.analyze_ffhq adaptive_experiments/runs/<practical-ffhq-directory>
+.\.venv\Scripts\python.exe -B -m adaptive_experiments.practical_shared_init adaptive_experiments/runs/<practical-training-directory> adaptive_experiments/runs/<practical-ffhq-directory>
+```
+
+Use the same analysis command for the completed shared-initialization run, with that run directory as the argument. The [presentation handoff](../docs/research/presentation-handoff.md) indexes archived results and portable figure copies.

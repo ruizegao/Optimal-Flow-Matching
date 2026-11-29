@@ -1,0 +1,74 @@
+{
+  "checkpoint": "cc_experiments/results/mlp-retry/seed_42/model.pt",
+  "sha256": "57bad1a4a5451890f01d0d6bce4e8d686f79dc0e1731e1d56465be5b6a4f7572",
+  "practical_seeds": [
+    9601,
+    9602
+  ],
+  "evaluation_seed": 8191,
+  "evaluation_rows": 1024,
+  "batch_size": 128,
+  "hessian_chunk": 128,
+  "pilot_steps": 8,
+  "horizons": [
+    500,
+    300,
+    150,
+    75
+  ],
+  "eval_every": 25,
+  "budget_seconds": 5400,
+  "outer_adam_lr": 0.01,
+  "amortizer_adam_lr": 0.001,
+  "ema_betas": [
+    0.999,
+    0.99
+  ],
+  "t_min": 1e-05,
+  "amortizer_target_residual_gate": 0.01,
+  "spike_factor": 4,
+  "spike_baseline_window": 100,
+  "arms": {
+    "original": {
+      "tolerance": 0.01,
+      "wrapper_cap": 10,
+      "retry_displacement": 25.0
+    },
+    "tight": {
+      "tolerance": 0.0001,
+      "wrapper_cap": 10,
+      "retry_displacement": null
+    },
+    "selective": {
+      "id": "selective-time_scaled-0.01",
+      "kind": "time_scaled",
+      "threshold": 0.01,
+      "initial_tolerance": 0.01,
+      "initial_cap": 10,
+      "displacement_limit": 25.0,
+      "restart": "current",
+      "rounds": 2,
+      "wrapper_calls": 2,
+      "closure_evaluations": 70,
+      "gradient_samples_per_row": 24
+    }
+  },
+  "commit": "aa95f86a34249f34a0f231a861b28c0b97757e27",
+  "python": "3.12.6",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "dtype": "float32",
+  "selection_sha256": "ad82efbfd772f94cb0a2aa1a118df9f0857d50114b288ef2e16dbc002c6178f3",
+  "source_sha256": {
+    "adaptive_experiments/practical_training.py": "cefa2e9107694efa1a8fa8b270c59069d2c06291f6c8706dd0cf7ab4c67e4145",
+    "adaptive_experiments/selective.py": "6e16cc2dbf60469a828e9147368ed7753d0301dac94ae76ca68f75c4abfb70db",
+    "adaptive_experiments/accuracy_policy.py": "aa55762731cc17983d1799b61327358d95298d8250cc42bb1890dbf9bc3a9dcc",
+    "adaptive_experiments/checkpoints.py": "209c86a26a060a8b0b9b7299331fdfbe4e24b4e3c7cf7c9e20df52c53f2f3e7e",
+    "ofmsrc/inverse.py": "abdea1fac20dbb882083b315523a2e1c1c95ad9894a96c63c65ef657b65d8978",
+    "ofmsrc/ihv.py": "d18cf903a4d810d4d8ba3e98a8eaf351de7c863e36a55f8c1aba14a57e7014dc",
+    "ofmsrc/tools.py": "f183741c63e5f6ce71cb336e03151708f5adc23d22f55fc74baf380c041a2788"
+  },
+  "initial_state_sha256": "6cec6d69ebd152eefee449e8031dcdb2e1a215b2de31134d918f1f246eea0e9e"
+}

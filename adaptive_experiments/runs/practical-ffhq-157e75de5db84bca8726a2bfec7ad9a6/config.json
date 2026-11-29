@@ -1,0 +1,58 @@
+{
+  "checkpoint": "cc_experiments\\ffhq_results\\mlp-retry\\seed_42\\model.pt",
+  "checkpoint_sha256": "088b42259c48bfb8a15b6339cb494be36b0dfa01e576ca70c885b28dbcaaceb8",
+  "assets": {
+    "latents.npy": [
+      143360128,
+      "46237baaccace670b953de74d62a689b9bdacad50207f97b166c4746f79fb684"
+    ],
+    "age.npy": [
+      560128,
+      "0662e232785ca5674bd8c1cf9699bb570ec7b6265191ee62c2d05688994bfe25"
+    ]
+  },
+  "seeds": [
+    9701,
+    9702
+  ],
+  "batch_size": 2,
+  "training": "adaptive_experiments\\runs\\practical-training-017ceac605b24d17a106e41112642ad6",
+  "arms": {
+    "original": {
+      "tolerance": 0.01,
+      "wrapper_cap": 10,
+      "retry_displacement": 25.0
+    },
+    "tight": {
+      "tolerance": 0.0001,
+      "wrapper_cap": 10,
+      "retry_displacement": null
+    },
+    "selective": {
+      "id": "selective-time_scaled-0.01",
+      "kind": "time_scaled",
+      "threshold": 0.01,
+      "initial_tolerance": 0.01,
+      "initial_cap": 10,
+      "displacement_limit": 25.0,
+      "restart": "current",
+      "rounds": 2,
+      "wrapper_calls": 2,
+      "closure_evaluations": 70,
+      "gradient_samples_per_row": 24
+    }
+  },
+  "cache": ".cache\\ofm-ffhq",
+  "budget_seconds": 900,
+  "dtype": "CUDA float32 / CPU float64",
+  "torch": "2.12.1+cu126",
+  "cuda": "12.6",
+  "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "policy_curvature": "conservative Gaussian form 1-t, unchanged",
+  "reference_potential_m": 1e-06,
+  "source_sha256": {
+    "C:\\Users\\Owner\\Projects\\Optimal-Flow-Matching\\adaptive_experiments\\practical_ffhq.py": "337178eb5093a6bcf068cbc49e95276636a25ae7485887a1147277b9dfa866fd",
+    "adaptive_experiments\\reference.py": "b6f0405ce6b7895d24073abe1680cd45420879cfce6ca2e281a72aeaf7d57b74",
+    "adaptive_experiments\\selective.py": "6e16cc2dbf60469a828e9147368ed7753d0301dac94ae76ca68f75c4abfb70db"
+  }
+}
