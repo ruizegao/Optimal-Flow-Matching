@@ -36,9 +36,11 @@ METHODS = {
     'restricted-wolfe': {'restricted': True, 'wolfe': True},
     'cap1000': {'cap': 1000},
     'nesterov': {'nesterov': True},
-    # Experimental: per-sample Newton-CG inverse; the implicit gradient H^-1 v reuses its final graph.
+    # Per-sample Newton-CG inverse; the implicit gradient H^-1 v reuses its final graph (see SPIKES_AND_NEWTON_CG.md).
     'newton': {'newton': True},
 }
+DEFAULT_TOLERANCE = {'newton': 1e-4}  # per-sample max|grad|; L-BFGS methods default to 0.01 on the batch
+CLIP_WINDOW, CLIP_WARMUP = 100, 20
 EPS = 1e-5
 CENTERS = torch.tensor([
     [1, 0], [-1, 0], [0, 1], [0, -1],
@@ -65,6 +67,8 @@ class Config:
     nesterov_max_iter: int = 300
     nesterov_psi_l: float | None = None
     strong_convexity: float = 0.  # Psi <- Psi_net + m/2 |x|^2, so Hess Psi >= m I (FFHQ: DenseICNN's own term; 0 keeps its 1e-6)
+    clip_grad_norm: float | None = None  # clip the parameter gradient to this norm before Adam
+    clip_grad_factor: float | None = None  # ... or to this multiple of the median of the last 100 gradient norms
 
 
 class Batches:
@@ -198,10 +202,7 @@ class Trainer:
             self.amortizer.to(self.device)
             self.amort_optimizer = torch.optim.Adam(self.amortizer.parameters(), lr=1e-3)
         self.next_iteration = 0
-        # Experimental replay arms (not part of Config, so existing checkpoints still resume).
-        self.refine_from = None   # polish the L-BFGS inverse with float64 Newton from this iteration on
-        self.clip_grad_norm = None  # clip the parameter gradient to this norm before Adam
-        self.arm_stats = {}
+        self.grad_norms = deque(maxlen=CLIP_WINDOW)  # recent pre-clip gradient norms, for clip_grad_factor
         self.compute_seconds = 0.
         self.recent = deque(maxlen=100)
         self.retries = 0
@@ -222,6 +223,7 @@ class Trainer:
             self.compute_seconds = state['compute_seconds']
             self.recent.extend(state['recent'])
             self.retries = state['retries']
+            self.grad_norms.extend(state.get('grad_norms', []))
             self.data.load_state_dict(state['data_rng'])
             torch.set_rng_state(state['torch_rng'].cpu())
             if self.device.type == 'cuda' and state['cuda_rng'] is not None:
@@ -232,6 +234,7 @@ class Trainer:
                      model=self.model.state_dict(), optimizer=self.optimizer.state_dict(),
                      ema=[m.state_dict() for m in getattr(self.ema, 'model_copies', [])],
                      recent=list(self.recent), retries=self.retries, compute_seconds=self.compute_seconds,
+                     grad_norms=list(self.grad_norms),
                      data_rng=self.data.state_dict(), torch_rng=torch.get_rng_state(),
                      cuda_rng=torch.cuda.get_rng_state(self.device) if self.device.type == 'cuda' else None)
         if self.amortizer is not None:
@@ -277,9 +280,6 @@ class Trainer:
                 params = replace(params, psi_L=self.estimate_psi_l(xt, params.psi_m))
                 stats['time_bound'] = time.perf_counter() - started
         z = ofm_inverse(self.model, xt, t, params, stats) if inverse is None else inverse
-        self.arm_stats = {}
-        if inverse is None and self.refine_from is not None and self.next_iteration >= self.refine_from:
-            z = self.refine_inverse(batch, z)
         sync(self.device)
         inverse_time = time.perf_counter() - started
         v = 2 * (batch['X0'] - z) / (t[:, None] + EPS)
@@ -288,7 +288,7 @@ class Trainer:
 
         started = time.perf_counter()
         hvp, hvp_rows = stats.pop('hvp', None), stats.pop('hvp_rows', None)
-        if hvp is not None and inverse is None and not self.arm_stats and math.isfinite(true_loss):
+        if hvp is not None and inverse is None and math.isfinite(true_loss):
             # Newton-CG kept the gradient graph at its solution: solve H^-1 v by CG with
             # Hessian-vector products (exact in dim steps) instead of building Hessians.
             lhs = v.detach().clone()
@@ -323,35 +323,18 @@ class Trainer:
                     proxy=proxy, loss=proxy.item(), sample_loss=sample_loss.detach(),
                     t_inverse=inverse_time, t_ihv=ihv_time, t_amort=amort_time)
 
-    def refine_inverse(self, batch, z):
-        """Polish z with per-sample float64 damped Newton (never increases any residual)."""
-        from copy import deepcopy
-        from diagnose import refine
-        started = time.perf_counter()
-        model64 = deepcopy(self.model).double()
-        z64, _, residual, bound, *_ = refine(model64, batch, self.config.hessian_chunk, start=z, device=self.device)
-        z_new = z64.float()
-        sync(self.device)
-        self.arm_stats = dict(refine_seconds=time.perf_counter() - started,
-                              refine_certified_fraction=(bound <= 1e-6).float().mean().item(),
-                              refine_max_bound=bound.max().item(), refine_max_residual=residual.max().item(),
-                              refine_max_shift=(z_new - z).norm(dim=1).max().item())
-        return z_new
-
     def update(self, batch, step, teacher=None, track_update=False):
         if not (math.isfinite(step['true_loss']) and math.isfinite(step['loss'])):
             raise FloatingPointError('Non-finite OFM loss before Adam update')
         before = [p.detach().clone() for p in self.model.parameters()] if track_update else None
         self.optimizer.zero_grad(set_to_none=True)
         step['proxy'].backward()
-        grad_norm = float('nan')
         update_norm = float('nan')
-        if track_update:
-            grad_norm = math.sqrt(sum(p.grad.detach().square().sum().item()
-                                      for p in self.model.parameters() if p.grad is not None))
-        if self.clip_grad_norm is not None:
-            total = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.clip_grad_norm).item()
-            self.arm_stats.update(grad_norm_before_clip=total, clipped=int(total > self.clip_grad_norm))
+        limit = self.clip_limit()
+        # Returns the pre-clip norm; with an infinite limit it only measures it.
+        grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), limit).item()
+        clipped = int(grad_norm > limit)
+        self.grad_norms.append(grad_norm)
         self.optimizer.step()
         self.model.convexify()
         if track_update:
@@ -377,7 +360,16 @@ class Trainer:
             step['t_amort'] += time.perf_counter() - started
         self.next_iteration += 1
         return dict(amort_loss=amort_loss, amort_target_fraction=target_fraction,
-                    grad_norm=grad_norm, parameter_update_norm=update_norm)
+                    grad_norm=grad_norm, grad_clip_limit=limit, clipped=clipped,
+                    parameter_update_norm=update_norm)
+
+    def clip_limit(self):
+        """Gradient-norm clipping threshold for this step (inf when clipping is off or warming up)."""
+        if self.config.clip_grad_norm is not None:
+            return self.config.clip_grad_norm
+        if self.config.clip_grad_factor is not None and len(self.grad_norms) >= CLIP_WARMUP:
+            return self.config.clip_grad_factor * statistics.median(self.grad_norms)
+        return math.inf
 
     def map_models(self):
         """The raw weights and each EMA copy, keyed by the suffix used in profile.csv."""
@@ -447,6 +439,14 @@ def step_metrics(batch, step, trainer):
         plain_max_displacement=s.get('plain_max_displacement', float('nan')),
         cap_hit=int(max(s.get('steps', 0), s.get('plain_steps', 0)) >= trainer.inverse_params.max_iter),
     )
+    if isinstance(trainer.inverse_params, NewtonCGInvParams):
+        metrics.update(
+            cap_hit=int(s.get('unconverged', 0) > 0),
+            inverse_unconverged=s.get('unconverged', math.nan),
+            inverse_sample_iterations_mean=s['per_sample_iterations'].float().mean().item()
+            if 'per_sample_iterations' in s else math.nan,
+            inverse_hvp_passes=s.get('hvp_passes', math.nan),
+        )
     if isinstance(trainer.inverse_params, NesterovInvParams):
         metrics.update(
             cap_hit=int(s.get('cap_hit', False)),
@@ -489,6 +489,8 @@ def arguments():
     p.add_argument('--device', choices=('cuda', 'cpu'), default='cuda')
     p.add_argument('--iterations', type=int, default=30000)
     p.add_argument('--checkpoint-every', type=int, default=500)
+    p.add_argument('--snapshot-every', type=int,
+                   help='Also keep a copy of the checkpoint every N iterations in snapshots/ (for newton_benchmark.py)')
     p.add_argument('--report-every', type=int, default=100)
     p.add_argument('--eval-every', type=int, default=500)
     p.add_argument('--spike-factor', type=float, default=4.)
@@ -499,7 +501,8 @@ def arguments():
     p.add_argument('--hessian-chunk', type=int,
                    help='Rows per Hessian calculation. The L-BFGS batch stays whole.')
     p.add_argument('--pretrain-steps', type=int, help='Default: 0 for FFHQ, 200 for Eight Gaussians')
-    p.add_argument('--tolerance', type=float, default=.01)
+    p.add_argument('--tolerance', type=float,
+                   help='Inverse gradient tolerance (default: 1e-4 per sample for newton, 0.01 otherwise)')
     p.add_argument('--retry-displacement', type=float, default=25.)
     p.add_argument('--t-min', type=float, default=.01, help='Lower time bound for restricted methods')
     p.add_argument('--t-max', type=float, default=.85, help='Upper time bound for restricted methods')
@@ -513,11 +516,12 @@ def arguments():
                    help='Maximum Nesterov updates per sample (default: %(default)s)')
     p.add_argument('--nesterov-psi-l', type=float,
                    help='Fixed potential smoothness bound. Defaults to a per-batch estimate.')
-    p.add_argument('--refine-inverse-from', type=int, metavar='ITER',
-                   help='Experimental: polish each inverse with float64 Newton from this iteration on')
-    p.add_argument('--clip-grad-norm', type=float, help='Experimental: clip the parameter gradient norm')
-    p.add_argument('--capture-range', type=int, nargs=2, metavar=('FIRST', 'LAST'),
-                   help='Also capture every iteration from FIRST to LAST (inclusive)')
+    clip = p.add_mutually_exclusive_group()
+    clip.add_argument('--clip-grad-norm', type=float, metavar='C',
+                      help='Clip the parameter gradient to norm C before each Adam step')
+    clip.add_argument('--clip-grad-factor', type=float, metavar='K',
+                      help=f'Clip to K x the median of the last {CLIP_WINDOW} gradient norms '
+                           f'(inactive for the first {CLIP_WARMUP} iterations)')
     args = p.parse_args()
     ffhq = args.ffhq_data is not None
     if ffhq:
@@ -531,6 +535,11 @@ def arguments():
         args.hessian_chunk = 8 if ffhq else 128
     if args.pretrain_steps is None:
         args.pretrain_steps = 0 if ffhq else 200
+    if args.tolerance is None:
+        args.tolerance = DEFAULT_TOLERANCE.get(args.method, .01)
+    if (args.strong_convexity < 0 or (args.snapshot_every is not None and args.snapshot_every < 1)
+            or any(x is not None and not 0 < x < math.inf for x in (args.clip_grad_norm, args.clip_grad_factor))):
+        p.error('Use a nonnegative strong convexity, a positive snapshot interval and a positive clip value')
     if (args.batch_size < 2 or min(args.iterations, args.width, args.hessian_chunk,
                                   args.checkpoint_every, args.report_every, args.eval_every) < 1
             or args.pretrain_steps < 0 or not 0 <= args.t_min < args.t_max <= 1
@@ -558,8 +567,6 @@ def train(args, directory):
     decisions = deque(csv_resume(profile, state['next_iteration'] if state is not None else 0),
                       maxlen=args.report_every)
     trainer = Trainer(config, args.device, state)
-    trainer.refine_from, trainer.clip_grad_norm = args.refine_inverse_from, args.clip_grad_norm
-    arms = directory / 'arms.csv' if (args.refine_inverse_from is not None or args.clip_grad_norm is not None) else None
     device = trainer.device
     if device.type == 'cuda':
         gpu = torch.cuda.get_device_properties(device)
@@ -593,8 +600,7 @@ def train(args, directory):
             metrics = step_metrics(batch, step, trainer)
             baseline = statistics.median(trainer.recent) if len(trainer.recent) >= 20 else float('nan')
             ratio = step['true_loss'] / baseline if baseline > 0 else float('nan')
-            in_range = args.capture_range is not None and args.capture_range[0] <= i <= args.capture_range[1]
-            capture = (ratio >= args.spike_factor or i == args.capture_iteration or in_range
+            capture = (ratio >= args.spike_factor or i == args.capture_iteration
                        or not (math.isfinite(step['true_loss']) and math.isfinite(step['loss'])))
             capture_overhead = 0.
             if capture:
@@ -607,13 +613,6 @@ def train(args, directory):
                 capture_overhead = time.perf_counter() - capture_started
                 print(f'Captured iteration {i}, true loss {step["true_loss"]:.5g}, ratio {ratio:.3g}, {event}')
             updates = trainer.update(batch, step, track_update=capture)
-            if arms is not None and trainer.arm_stats:
-                new = not arms.exists()
-                with arms.open('a', newline='') as fa:
-                    w = csv.DictWriter(fa, fieldnames=['iteration'] + sorted(trainer.arm_stats))
-                    if new:
-                        w.writeheader()
-                    w.writerow(dict(iteration=i, **trainer.arm_stats))
             sync(device)
             elapsed = time.perf_counter() - started - capture_overhead
             trainer.compute_seconds += elapsed
@@ -632,8 +631,9 @@ def train(args, directory):
             if eval_due:
                 values, arrays = trainer.evaluate_map()
                 evaluation.update(values)
-                maps.mkdir(exist_ok=True)
-                np.savez_compressed(maps / f'iter_{i:06d}.npz', iteration=i, **arrays)
+                if arrays['x0'].shape[1] == 2:  # pushed held-out points, for plot_maps.py (2D only)
+                    maps.mkdir(exist_ok=True)
+                    np.savez_compressed(maps / f'iter_{i:06d}.npz', iteration=i, **arrays)
             row = dict(
                 iteration=i, **metrics, **updates, t_total=elapsed, train_seconds=trainer.compute_seconds,
                 spike_ratio=ratio, spike_captured=int(capture), **evaluation,
@@ -663,14 +663,32 @@ def train(args, directory):
                       f'peak CUDA reserved {row["cuda_peak_reserved_mib"]:.0f} MiB')
             if save_due:
                 save_atomic(trainer.state_dict(), checkpoint)
+            if args.snapshot_every and trainer.next_iteration % args.snapshot_every == 0:
+                snapshots = directory / 'snapshots'
+                snapshots.mkdir(exist_ok=True)
+                save_atomic(trainer.state_dict(), snapshots / f'ckpt_{trainer.next_iteration:06d}.pt')
         f.flush()
         save_atomic(trainer.state_dict(), checkpoint)
     print(f'Saved {checkpoint} at iteration {trainer.next_iteration}')
 
 
+def run_name(args):
+    """Method plus any non-default trick, e.g. `newton+m0.01+clipx10`; one directory per variant."""
+    name = args.method
+    if args.tolerance != DEFAULT_TOLERANCE.get(args.method, .01):
+        name += f'+tol{args.tolerance:g}'
+    if args.strong_convexity:
+        name += f'+m{args.strong_convexity:g}'
+    if args.clip_grad_norm is not None:
+        name += f'+clip{args.clip_grad_norm:g}'
+    if args.clip_grad_factor is not None:
+        name += f'+clipx{args.clip_grad_factor:g}'
+    return name
+
+
 def main():
     args = arguments()
-    directory = args.output / args.method / f'seed_{args.seed}'
+    directory = args.output / run_name(args) / f'seed_{args.seed}'
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / '.lock').open('a') as lock:
         try:

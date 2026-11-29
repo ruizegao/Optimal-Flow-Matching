@@ -40,6 +40,7 @@ done
 | `restricted-wolfe` | Strong Wolfe L-BFGS with the same restricted times |
 | `cap1000` | Plain L-BFGS with up to 1,000 outer steps |
 | `nesterov` | Per-sample accelerated updates with a residual-based velocity certificate |
+| `newton` | Per-sample Newton-CG to a tolerance of 1e-4 (see [SPIKES_AND_NEWTON_CG.md](SPIKES_AND_NEWTON_CG.md)) |
 
 Each run writes `profile.csv` and `ckpt.pt` to `cc_experiments/runs/<method>/seed_<seed>/`. Training checkpoints and evaluates the held-out sliced Wasserstein-2 metric every 500 iterations by default. Reuse the same settings and output directory to resume, or choose a fresh output directory for a new run. Training saves batches whose loss reaches four times the median of up to 100 preceding batches, once at least 20 preceding losses are available. Spike captures are saved under the run's `spikes/` directory.
 
@@ -123,28 +124,21 @@ python cc_experiments/train.py --method plain --seed 42 --device cuda \
 
 Give `compare_results.py` the `cc_experiments/runs` directory to compare fresh runs. For a locally captured spike, `diagnose.py spike` takes the capture file and computes a float64 reference inverse on CPU. `diagnose.py evaluate` takes one or more local checkpoint files and evaluates them on a fixed held-out batch.
 
-## Raw vs EMA maps
+## This branch: spikes, stabilizing tricks and Newton-CG
 
-> **Experimental.** The scripts below (`plot_maps.py`, `eval_notebook_maps.py`, `trigger_analysis.py`, `replay_trigger.sh`, `replay_arms.sh`, `convexity_runs.sh`, `newton_runs.sh`, `convexity_compare.py`, `newton_benchmark.py`, the Newton-CG inverse in `ofmsrc/inverse.py`, and the evaluation, capture, `--strong-convexity`, `--refine-inverse-from`, `--clip-grad-norm` and `--method newton` additions to `train.py` and `diagnose.py`) were written for one-off investigations of the training spikes. They overlap in places (for example, held-out map evaluation exists in `train.py`, `diagnose.py evaluate` and `eval_notebook_maps.py`, and `replay_trigger.sh` hard-codes one run and iteration window) and have not been consolidated.
+[SPIKES_AND_NEWTON_CG.md](SPIKES_AND_NEWTON_CG.md) explains:
+- what causes the toy-dataset loss spikes;
+- the two tricks now available as `train.py` options, `--strong-convexity` and `--clip-grad-norm` / `--clip-grad-factor`;
+- the per-sample Newton-CG inverse (`--method newton`) and its smoke-test results on both datasets;
+- how to run the planned comparison with `run_grid.py`, `compare_results.py` and `newton_benchmark.py`.
 
-Training keeps two exponential moving averages of the weights (β = 0.999 and β = 0.99) alongside the raw weights. At every evaluation, `train.py` now scores all three on the fixed held-out batch (seed 8191) and logs, per weight set:
+### Held-out maps: raw vs EMA weights
+
+Training keeps two exponential moving averages of the weights (β = 0.999 and β = 0.99) alongside the raw weights. At every evaluation, `train.py` scores all three on the fixed held-out batch (seed 8191) and logs these columns for each:
 
 | Column (raw / `_ema0.999` / `_ema0.99` suffix) | Meaning |
 | --- | --- |
 | `heldout_sliced_w2` | Sliced W₂ between the pushed held-out source points and the held-out target |
 | `heldout_disp_p99`, `heldout_disp_max` | 99th percentile and maximum of ‖∇Ψ(x₀) − x₀‖, to show outlying points |
 
-It also saves the held-out points and each pushed copy to `maps/iter_XXXXXX.npz` in the run directory. For reference, a perfect map scores between 0.13 and 0.27 on this 1024-point batch (5th–95th percentile of 100 fresh target samples), so differences inside that range are sampling noise.
-
-Plot the maps and the raw-vs-EMA curves:
-
-```bash
-python cc_experiments/plot_maps.py cc_experiments/runs/plain/seed_42            # picks iterations around the first spike
-python cc_experiments/plot_maps.py cc_experiments/runs/plain/seed_42 --iterations 14999 16999 29999
-```
-
-`diagnose.py evaluate CKPT... --maps DIR` scores the raw and EMA weights stored in a checkpoint the same way. `eval_notebook_maps.py` does it for the final checkpoints of the `ofm_notebooks/toy8gau_v2cpf.ipynb` runs, which save only end-of-training weights.
-
-## Spike trigger replay
-
-`replay_trigger.sh` resumes `plain` from its iteration-16000 snapshot, captures every batch in 16455–16469 (`train.py --capture-range`), checks the replay matches the original run, and runs `trigger_analysis.py`. For each captured batch the analysis records the L-BFGS iterations of each solver call, per-sample t, residual, loss-error bound and z₀ displacement, a certified float64 per-sample Newton inverse (`diagnose.refine`, from x_t and from the training z₀), and the loss and parameter gradient with the training z₀ versus the float64 one. Output goes to `<run>/trigger_analysis/`.
+For Eight Gaussians, training also saves the pushed points to `maps/iter_XXXXXX.npz`. To plot them: `python cc_experiments/plot_maps.py <run dir>`. A perfect map scores 0.13–0.27 on this 1,024-point batch, so differences inside that range are sampling noise. `diagnose.py evaluate CKPT... --maps DIR` scores the raw and EMA weights saved in a checkpoint the same way.

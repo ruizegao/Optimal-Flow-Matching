@@ -28,7 +28,9 @@ METHODS = {
     "restricted-wolfe": ("Restricted + Wolfe", "#AC4269"),
     "cap1000": ("Plain cap 1,000", "#847332"),
     "nesterov": ("Nesterov", "#C22D34"),
+    "newton": ("Newton-CG", "#5B8C2A"),
 }
+TRICK_LABELS = (("clipx", "clip {}× median"), ("clip", "clip {}"), ("tol", "tol {}"), ("m", "m={}"))
 DESCRIPTIONS = {
     "plain": "Uses capped L-BFGS without a line search.",
     "wolfe": "Uses Strong Wolfe line search on every batch.",
@@ -39,12 +41,14 @@ DESCRIPTIONS = {
     "restricted-wolfe": "Limits extreme t values and uses Strong Wolfe on every batch.",
     "cap1000": "Allows up to 1,000 outer steps of plain L-BFGS.",
     "nesterov": "Accelerates each sample and checks its velocity error bound.",
+    "newton": "Per-sample Newton-CG inverse; H^-1 v by CG on its final graph.",
 }
 NUMERIC_FIELDS = (
     "true_loss", "t_total", "t_inverse", "t_ihv", "t_amort", "inverse_steps",
     "inverse_func_evals", "inverse_max_residual", "inverse_max_displacement",
     "cap_hit", "wolfe_retried", "heldout_sliced_w2", "cuda_peak_reserved_mib",
-    "inverse_certified_fraction", "t_inverse_bound",
+    "inverse_certified_fraction", "t_inverse_bound", "inner_iterations", "grad_norm", "clipped",
+    "inverse_unconverged", "inverse_sample_iterations_mean", "inverse_hvp_passes",
 )
 SPIKE_FIELDS = [
     "source", "method", "seed", "iteration", "true_loss", "previous_median",
@@ -153,6 +157,9 @@ def tables(runs, shared, window):
             "mean_inverse_bound_ms": cut["t_inverse_bound"].mean() * 1000,
             "mean_inverse_certified_fraction": cut["inverse_certified_fraction"].mean(),
             "mean_inverse_steps": cut["inverse_steps"].mean(),
+            "mean_inverse_iterations": cut["inner_iterations"].mean(),
+            "mean_sample_newton_iterations": cut["inverse_sample_iterations_mean"].mean(),
+            "mean_unconverged_samples": cut["inverse_unconverged"].mean(),
             "mean_inverse_func_evals": cut["inverse_func_evals"].mean(),
             "p95_inverse_max_residual": cut["inverse_max_residual"].quantile(.95),
             "cap_hit_fraction": cut["cap_hit"].mean(),
@@ -165,6 +172,10 @@ def tables(runs, shared, window):
             "first_spike_iteration": spikes.index.min() if len(spikes) else np.nan,
             "heldout_eval_iteration": at if at is not None and pd.notna(d.at[at, "heldout_sliced_w2"]) else np.nan,
             "heldout_sliced_w2": d.at[at, "heldout_sliced_w2"] if at is not None else np.nan,
+            "max_heldout_sliced_w2": evaluations.max() if len(evaluations) else np.nan,
+            "p99_grad_norm": cut["grad_norm"].quantile(.99),
+            "max_grad_norm": cut["grad_norm"].max(),
+            "clipped_fraction": cut["clipped"].mean(),
             "peak_cuda_reserved_mib": available_vram.max(),
         })
         for i, row in spikes.iterrows():
@@ -189,9 +200,20 @@ def tables(runs, shared, window):
 
 
 def presentation(groups):
+    """Labels and colors; variants such as `newton+m0.01` extend their base method's label."""
     labels, colors = {}, {}
     for i, method in enumerate(groups):
-        labels[method], colors[method] = METHODS.get(method, (method, plt.get_cmap("tab20")(i % 20)))
+        base, *tricks = method.split("+")
+        label, color = METHODS.get(base, (base, None))
+        for trick in tricks:
+            for prefix, template in TRICK_LABELS:
+                if trick.startswith(prefix):
+                    label += ", " + template.format(trick[len(prefix):])
+                    break
+            else:
+                label += f", {trick}"
+        labels[method] = label
+        colors[method] = color if not tricks and color else plt.get_cmap("tab20")(i % 20)
     return labels, colors
 
 
@@ -200,7 +222,7 @@ def training_figure(groups, labels, colors, window, spike_factor, output):
     metrics = [
         ("true_loss", "True loss", 1., "median", True),
         ("t_total", "Iteration time (ms)", 1000., "mean", True),
-        ("inverse_steps", "Inverse solver steps" if has_certificates else "L-BFGS outer steps", 1., "mean", False),
+        ("inner_iterations", "Inverse solver iterations per batch", 1., "mean", True),
         ("inverse_max_residual", "Inverse max residual (rolling p95)", 1., "quantile", True),
     ]
     if has_certificates:
@@ -251,7 +273,7 @@ def training_figure(groups, labels, colors, window, spike_factor, output):
     caption = (f"Full logged histories. Lines show {window}-batch rolling summaries and the median across runs. "
                f"Crosses mark losses ≥ {spike_factor:g}× the preceding median.")
     if has_certificates:
-        caption += "\nL-BFGS uses outer steps per batch. The Nesterov curve uses mean steps per sample."
+        caption += "\nInverse iterations: L-BFGS iterations, Newton-CG iterations or Nesterov rounds per batch."
     fig.text(.095, .037, caption, fontsize=9.2, color="#52646F")
     fig.subplots_adjust(left=.095, right=.97, bottom=.11, top=.80, wspace=.26, hspace=.36)
     fig.savefig(output, dpi=175, facecolor="white")
@@ -434,7 +456,11 @@ def main():
         result_root = args.inputs[0]
     output = args.output or result_root / "comparison"
     groups = {}
-    for run in sorted(runs, key=lambda r: list(METHODS).index(r.method) if r.method in METHODS else len(METHODS)):
+    def order(run):
+        base = run.method.split("+")[0]
+        return (list(METHODS).index(base) if base in METHODS else len(METHODS), run.method)
+
+    for run in sorted(runs, key=order):
         groups.setdefault(run.method, []).append(run)
     labels, colors = presentation(groups)
     plt.rcParams.update({
