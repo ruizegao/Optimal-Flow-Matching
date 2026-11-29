@@ -1,4 +1,4 @@
-"""Train the Eight Gaussians OFM comparisons on a single device."""
+"""Train the OFM solver comparisons on Eight Gaussians or FFHQ latents."""
 
 import argparse
 import csv
@@ -18,9 +18,10 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ofmsrc.icnn import ICNN2CPF
+from cc_experiments.ffhq import FFHQ_DIM, load_latents, split_indices
+from ofmsrc.icnn import DenseICNN, ICNN2CPF
 from ofmsrc.ihv import BruteforceIHVParams, ofm_ihv_bruteforce
-from ofmsrc.inverse import NewtonCGInvParams, TorchlbfgsInvParams, batched_cg, ofm_inverse
+from ofmsrc.inverse import NesterovInvParams, NewtonCGInvParams, TorchlbfgsInvParams, batched_cg, ofm_inverse
 from ofmsrc.model_tools import id_pretrain_model
 from ofmsrc.tools import EMA, freeze_context
 
@@ -34,6 +35,7 @@ METHODS = {
     'restricted': {'restricted': True},
     'restricted-wolfe': {'restricted': True, 'wolfe': True},
     'cap1000': {'cap': 1000},
+    'nesterov': {'nesterov': True},
     # Experimental: per-sample Newton-CG inverse; the implicit gradient H^-1 v reuses its final graph.
     'newton': {'newton': True},
 }
@@ -58,7 +60,11 @@ class Config:
     t_min: float = .01
     t_max: float = .85
     trace_inverse: bool = False
-    strong_convexity: float = 0.  # Psi <- Psi_net + m/2 |x|^2, so Hess Psi >= m I
+    ffhq_data: Path | None = None
+    nesterov_velocity_tol: float = .1
+    nesterov_max_iter: int = 300
+    nesterov_psi_l: float | None = None
+    strong_convexity: float = 0.  # Psi <- Psi_net + m/2 |x|^2, so Hess Psi >= m I (FFHQ: DenseICNN's own term; 0 keeps its 1e-6)
 
 
 class Batches:
@@ -73,15 +79,33 @@ class Batches:
         self.torch.set_state(state[0].cpu())
         self.python.setstate(state[1])
 
-    def sample(self, size, device, interval=None):
+    def endpoints(self, size):
         x0 = torch.randn(size, 2, generator=self.torch)
         x1 = .4 * torch.randn(size, 2, generator=self.torch)
         x1 += 3 * CENTERS[self.python.choices(range(len(CENTERS)), k=size)]
+        return x0, x1
+
+    def sample(self, size, device, interval=None):
+        x0, x1 = self.endpoints(size)
         t = torch.rand(size, generator=self.torch)
         t = t + 1e-8 if interval is None else interval[0] + (interval[1] - interval[0]) * t
         x0, x1, t = (x.to(device) for x in (x0, x1, t))
         xt = x0 * (1 - t[:, None]) + x1 * t[:, None]
         return dict(X0=x0, X1=x1, Xt=xt, t=t)
+
+
+class FFHQBatches(Batches):
+    def __init__(self, seed, directory, train=True):
+        super().__init__(seed)
+        self.latents, ages = load_latents(directory)
+        self.indices = split_indices(ages, train)
+
+    def endpoints(self, size):
+        samples = []
+        for indices in self.indices:
+            rows = torch.randint(len(indices), (size,), generator=self.torch).numpy()
+            samples.append(torch.from_numpy(self.latents[indices[rows]]))
+        return samples
 
 
 def sync(device):
@@ -108,7 +132,10 @@ class StronglyConvexICNN2CPF(ICNN2CPF):
         return super().forward(x) + .5 * self.strong_convexity * x.square().sum(-1, keepdim=True)
 
 
-def new_model(width, batch_size, device, initialized, strong_convexity=0.):
+def new_model(width, batch_size, device, initialized, strong_convexity=0., ffhq=False):
+    if ffhq:  # DenseICNN already adds strong_convexity/2 |x|^2 (default 1e-6)
+        extra = dict(strong_convexity=strong_convexity) if strong_convexity else {}
+        return DenseICNN(FFHQ_DIM, [width, width], batch_size=batch_size, **extra).to(device)
     kwargs = dict(dim=2, dimh=width, num_hidden_layers=2, batch_size=batch_size, actnorm_initialized=initialized)
     model = StronglyConvexICNN2CPF(strong_convexity, **kwargs) if strong_convexity else ICNN2CPF(**kwargs)
     return model.to(device)
@@ -120,12 +147,14 @@ class Trainer:
         self.device = torch.device(device)
         options = METHODS[config.method]
         self.interval = (config.t_min, config.t_max) if options.get('restricted') else None
-        self.data = Batches(config.seed)
+        ffhq = config.ffhq_data is not None
+        dim = FFHQ_DIM if ffhq else 2
+        self.data = FFHQBatches(config.seed, config.ffhq_data) if ffhq else Batches(config.seed)
         torch.manual_seed(config.seed)
         self.model = new_model(config.width, config.batch_size, self.device, state is not None,
-                               config.strong_convexity)
-        if state is None:
-            scale = torch.full((2,), 4., device=self.device)
+                               config.strong_convexity, ffhq)
+        if state is None and (config.pretrain_steps or not ffhq):
+            scale = torch.full((dim,), 2. if ffhq else 4., device=self.device)
             sampler = torch.distributions.Normal(torch.zeros_like(scale), scale)
             if config.pretrain_steps:
                 id_pretrain_model(self.model, sampler, n_max_iterations=config.pretrain_steps,
@@ -134,26 +163,35 @@ class Trainer:
             else:
                 with torch.no_grad():
                     self.model(sampler.sample((config.batch_size,)))
-        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=.01)
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=.001 if ffhq else .01)
         self.ema = EMA(0, betas=[.999, .99])
-        self.inverse_params = TorchlbfgsInvParams(
-            lbfgs_params=dict(tolerance_grad=config.tolerance,
-                              line_search_fn='strong_wolfe' if options.get('wolfe') else None),
-            max_iter=options.get('cap', 10), record_steps=config.trace_inverse,
-            report_final_norms=True, report_solution=True,
-            wolfe_retry_displacement=config.retry_displacement if options.get('retry') else None,
-        )
-        if options.get('newton'):
+        if options.get('nesterov'):
+            psi_m = self.model.strong_convexity if ffhq else 0.
+            self.inverse_params = NesterovInvParams(
+                psi_L=psi_m if config.nesterov_psi_l is None else config.nesterov_psi_l,
+                psi_m=psi_m, velocity_tol=config.nesterov_velocity_tol,
+                max_iter=config.nesterov_max_iter, record_steps=config.trace_inverse,
+                report_final_norms=True,
+            )
+        elif options.get('newton'):
             self.inverse_params = NewtonCGInvParams(tolerance_grad=config.tolerance, max_iter=50,
                                                     keep_hvp=True, report_solution=True)
+        else:
+            self.inverse_params = TorchlbfgsInvParams(
+                lbfgs_params=dict(tolerance_grad=config.tolerance,
+                                  line_search_fn='strong_wolfe' if options.get('wolfe') else None),
+                max_iter=options.get('cap', 10), record_steps=config.trace_inverse,
+                report_final_norms=True, report_solution=True,
+                wolfe_retry_displacement=config.retry_displacement if options.get('retry') else None,
+            )
         self.ihv_params = BruteforceIHVParams()
         self.amortizer = None
         if options.get('mlp'):
             with torch.random.fork_rng(devices=[]):
                 torch.random.default_generator.manual_seed(config.seed + 1)
                 self.amortizer = torch.nn.Sequential(
-                    torch.nn.Linear(3, 64), torch.nn.SiLU(),
-                    torch.nn.Linear(64, 64), torch.nn.SiLU(), torch.nn.Linear(64, 2),
+                    torch.nn.Linear(dim + 1, 64), torch.nn.SiLU(),
+                    torch.nn.Linear(64, 64), torch.nn.SiLU(), torch.nn.Linear(64, dim),
                 )
                 torch.nn.init.zeros_(self.amortizer[-1].weight)
                 torch.nn.init.zeros_(self.amortizer[-1].bias)
@@ -173,7 +211,7 @@ class Trainer:
             self.ema._step = state['next_iteration']
             if state['ema']:
                 self.ema.model_copies = [new_model(config.width, config.batch_size, self.device, True,
-                                                   config.strong_convexity)
+                                                   config.strong_convexity, ffhq)
                                          for _ in self.ema.betas]
                 for model, weights in zip(self.ema.model_copies, state['ema']):
                     model.load_state_dict(weights)
@@ -204,6 +242,20 @@ class Trainer:
     def batch(self):
         return self.data.sample(self.config.batch_size, self.device, self.interval)
 
+    def estimate_psi_l(self, xt, psi_m):
+        # Probe the current potential at the origin and at inputs from this batch.
+        # The factor of two cushions the sampled estimate against missed curvature.
+        count = 3 if self.config.ffhq_data is not None else 15
+        points = torch.cat((xt[:count], torch.zeros_like(xt[:1])))
+        with freeze_context(self.model):
+            hessians = torch.cat([
+                self.model.hessian_nograd(p).squeeze(1)
+                for p in points.split(self.config.hessian_chunk)
+            ])
+        if not hessians.isfinite().all().item():
+            raise FloatingPointError('Non-finite Hessian in Nesterov smoothness estimate')
+        return max(psi_m, 2. * torch.linalg.eigvalsh(hessians)[..., -1].max().item(), 1e-6)
+
     def prepare(self, batch, inverse=None):
         """Solve the inverse and build the OFM loss before mutating optimizer state."""
         t, xt = batch['t'], batch['Xt']
@@ -219,6 +271,11 @@ class Trainer:
 
         started = time.perf_counter()
         stats = {}
+        if isinstance(params, NesterovInvParams) and inverse is None:
+            stats['time_bound'] = 0.
+            if self.config.nesterov_psi_l is None:
+                params = replace(params, psi_L=self.estimate_psi_l(xt, params.psi_m))
+                stats['time_bound'] = time.perf_counter() - started
         z = ofm_inverse(self.model, xt, t, params, stats) if inverse is None else inverse
         self.arm_stats = {}
         if inverse is None and self.refine_from is not None and self.next_iteration >= self.refine_from:
@@ -248,8 +305,7 @@ class Trainer:
             rhs = self.model.push(z.detach())
             proxy = (lhs * rhs).sum(1).mean()
         elif math.isfinite(true_loss):
-            # Chunk the expensive vmapped Hessian at the call site. The inverse
-            # still uses the whole batch in one L-BFGS problem as in the notebook.
+            # Chunk the expensive vmapped Hessian independently of the inverse solve.
             size = self.config.hessian_chunk
             with freeze_context(self.model):
                 lhs = torch.cat([
@@ -336,7 +392,9 @@ class Trainer:
         Returns (metrics, arrays): per-model sliced W2 and displacement statistics
         for profile.csv, and the held-out batch plus each pushed batch for plotting.
         """
-        heldout = Batches(HELDOUT_SEED).sample(size, self.device)
+        data = (FFHQBatches(HELDOUT_SEED, self.config.ffhq_data, train=False)
+                if self.config.ffhq_data is not None else Batches(HELDOUT_SEED))
+        heldout = data.sample(size, self.device)
         metrics, arrays = {}, dict(x0=heldout['X0'].cpu().numpy(), x1=heldout['X1'].cpu().numpy())
         for suffix, model in self.map_models().items():
             prediction = model.push_nograd(heldout['X0'])
@@ -362,15 +420,21 @@ def empty_map_metrics():
 
 
 def sliced_w2(prediction, target):
-    angle = torch.arange(128, device=target.device, dtype=target.dtype) * (math.pi / 128)
-    directions = torch.stack((angle.cos(), angle.sin()))
+    dim = target.shape[1]
+    if dim == 2:
+        angle = torch.arange(128, device=target.device, dtype=target.dtype) * (math.pi / 128)
+        directions = torch.stack((angle.cos(), angle.sin()))
+    else:
+        generator = torch.Generator().manual_seed(8191)
+        directions = torch.randn(dim, 128, generator=generator, dtype=target.dtype).to(target.device)
+        directions = torch.nn.functional.normalize(directions, dim=0)
     return ((prediction @ directions).sort(dim=0).values
             - (target @ directions).sort(dim=0).values).square().mean().sqrt().item()
 
 
 def step_metrics(batch, step, trainer):
     s = step['solver']
-    return dict(
+    metrics = dict(
         loss=step['loss'], true_loss=step['true_loss'], t_inverse=step['t_inverse'],
         t_ihv=step['t_ihv'], t_amort=step['t_amort'], t_diag=s.get('time_diag', 0.),
         inverse_steps=s.get('steps', 0), inner_iterations=s.get('inner_iterations', 0),
@@ -383,6 +447,16 @@ def step_metrics(batch, step, trainer):
         plain_max_displacement=s.get('plain_max_displacement', float('nan')),
         cap_hit=int(max(s.get('steps', 0), s.get('plain_steps', 0)) >= trainer.inverse_params.max_iter),
     )
+    if isinstance(trainer.inverse_params, NesterovInvParams):
+        metrics.update(
+            cap_hit=int(s.get('cap_hit', False)),
+            inverse_certified_fraction=s.get('converged', math.nan),
+            inverse_max_velocity_bound=s.get('velocity_bound_max', math.nan),
+            inverse_gradient_samples=s.get('gradient_samples', math.nan),
+            inverse_psi_l=s.get('psi_L', math.nan),
+            t_inverse_bound=s.get('time_bound', math.nan),
+        )
+    return metrics
 
 
 def csv_resume(path, next_iteration):
@@ -418,12 +492,13 @@ def arguments():
     p.add_argument('--report-every', type=int, default=100)
     p.add_argument('--eval-every', type=int, default=500)
     p.add_argument('--spike-factor', type=float, default=4.)
-    p.add_argument('--output', type=Path, default=Path(__file__).parent / 'runs')
-    p.add_argument('--batch-size', type=int, default=1024)
+    p.add_argument('--output', type=Path)
+    p.add_argument('--ffhq-data', type=Path, help='Directory containing the Figure 7 FFHQ arrays')
+    p.add_argument('--batch-size', type=int, help='Default: 128 for FFHQ, 1024 for Eight Gaussians')
     p.add_argument('--width', type=int, default=1024)
-    p.add_argument('--hessian-chunk', type=int, default=128,
+    p.add_argument('--hessian-chunk', type=int,
                    help='Rows per Hessian calculation. The L-BFGS batch stays whole.')
-    p.add_argument('--pretrain-steps', type=int, default=200)
+    p.add_argument('--pretrain-steps', type=int, help='Default: 0 for FFHQ, 200 for Eight Gaussians')
     p.add_argument('--tolerance', type=float, default=.01)
     p.add_argument('--retry-displacement', type=float, default=25.)
     p.add_argument('--t-min', type=float, default=.01, help='Lower time bound for restricted methods')
@@ -432,18 +507,40 @@ def arguments():
                    help='Add M/2 |x|^2 to the potential (Hessian bounded below by M)')
     p.add_argument('--trace-inverse', action='store_true', help='Record per-step residuals at additional cost')
     p.add_argument('--capture-iteration', type=int, help='Also capture this zero-based iteration')
+    p.add_argument('--nesterov-velocity-tol', type=float, default=Config.nesterov_velocity_tol,
+                   help='Euclidean velocity tolerance for Nesterov (default: %(default)s)')
+    p.add_argument('--nesterov-max-iter', type=int, default=Config.nesterov_max_iter,
+                   help='Maximum Nesterov updates per sample (default: %(default)s)')
+    p.add_argument('--nesterov-psi-l', type=float,
+                   help='Fixed potential smoothness bound. Defaults to a per-batch estimate.')
     p.add_argument('--refine-inverse-from', type=int, metavar='ITER',
                    help='Experimental: polish each inverse with float64 Newton from this iteration on')
     p.add_argument('--clip-grad-norm', type=float, help='Experimental: clip the parameter gradient norm')
     p.add_argument('--capture-range', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                    help='Also capture every iteration from FIRST to LAST (inclusive)')
     args = p.parse_args()
+    ffhq = args.ffhq_data is not None
+    if ffhq:
+        args.ffhq_data = args.ffhq_data.resolve()
+    if args.output is None:
+        args.output = (Path.home() / 'scratch/ofm_runs' / ('ffhq' if ffhq else 'toy')
+                       if ffhq or args.method == 'nesterov' else Path(__file__).parent / 'runs')
+    if args.batch_size is None:
+        args.batch_size = 128 if ffhq else 1024
+    if args.hessian_chunk is None:
+        args.hessian_chunk = 8 if ffhq else 128
+    if args.pretrain_steps is None:
+        args.pretrain_steps = 0 if ffhq else 200
     if (args.batch_size < 2 or min(args.iterations, args.width, args.hessian_chunk,
                                   args.checkpoint_every, args.report_every, args.eval_every) < 1
             or args.pretrain_steps < 0 or not 0 <= args.t_min < args.t_max <= 1
             or not 0 < args.tolerance < math.inf or not 0 < args.retry_displacement < math.inf
             or not 1 <= args.spike_factor < math.inf):
         p.error('Invalid batch size, time bounds, tolerance, or run interval')
+    if not 0. < args.nesterov_velocity_tol < math.inf or args.nesterov_max_iter < 0:
+        p.error('Use a positive finite Nesterov velocity tolerance and a nonnegative step cap')
+    if args.nesterov_psi_l is not None and not 0. <= args.nesterov_psi_l < math.inf:
+        p.error('Use a nonnegative finite Nesterov smoothness bound')
     if args.device == 'cuda' and not torch.cuda.is_available():
         p.error('CUDA is unavailable. For a local smoke test use --device cpu.')
     return args
@@ -554,9 +651,15 @@ def train(args, directory):
             if report or save_due:
                 f.flush()
             if report:
+                if config.method == 'nesterov':
+                    solver_report = (f'Nesterov certified {metrics["inverse_certified_fraction"]:.2%}, '
+                                     f'mean steps {metrics["inverse_steps"]:.2f}, '
+                                     f'psi_L {metrics["inverse_psi_l"]:.4g}')
+                else:
+                    solver_report = (f'Strong Wolfe retries {sum(window)}/{len(window)}, '
+                                     f'cumulative {row["cumulative_switching_ratio"]:.2%}')
                 print(f'Iteration {i}, true loss {step["true_loss"]:.4g}, '
-                      f'Strong Wolfe retries {sum(window)}/{len(window)}, cumulative '
-                      f'{row["cumulative_switching_ratio"]:.2%}, train {trainer.compute_seconds:.1f}s, '
+                      f'{solver_report}, train {trainer.compute_seconds:.1f}s, '
                       f'peak CUDA reserved {row["cuda_peak_reserved_mib"]:.0f} MiB')
             if save_due:
                 save_atomic(trainer.state_dict(), checkpoint)
