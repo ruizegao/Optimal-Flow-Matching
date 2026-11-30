@@ -5,7 +5,9 @@ A variant is a method plus optional tricks joined by '+':
   clipx<K>    clip the gradient to K x its recent median norm         (--clip-grad-factor K)
   clip<C>     clip the gradient to norm C                             (--clip-grad-norm C)
   tol<T>      inverse tolerance other than the method default        (--tolerance T)
-e.g. `plain`, `newton`, `newton+m0.01`, `plain+clipx10`. Each run lands in
+  cgf<F>      newton only: CG forcing term per Newton step, default 0.5 (--cg-forcing F)
+  ihvcg       other methods: H^-1 v by CG instead of full Hessians      (--ihv-cg)
+e.g. `plain`, `newton`, `newton+m0.01`, `plain+clipx10`, `newton+tol0.001+cgf0.1`, `wolfe+ihvcg`. Each run lands in
 <output>/<variant>/seed_<seed>/ (train.py's naming), with its log in <output>/logs/.
 Finished runs are skipped quickly (train.py resumes and finds nothing to do), so rerunning the
 same command after an interruption continues where it stopped.
@@ -36,13 +38,17 @@ import time
 HERE = Path(__file__).resolve().parent
 DEFAULT_VARIANTS = ['plain', 'newton', 'plain+m0.01', 'newton+m0.01', 'plain+clipx10', 'newton+clipx10']
 TRICKS = (('clipx', '--clip-grad-factor'), ('clip', '--clip-grad-norm'), ('tol', '--tolerance'),
-          ('m', '--strong-convexity'))
+          ('cgf', '--cg-forcing'), ('m', '--strong-convexity'))
+DEFAULT_CG_FORCING = .5  # train.Config.cg_forcing
 
 
 def variant_args(variant):
     method, *tricks = variant.split('+')
     args = ['--method', method]
     for trick in tricks:
+        if trick == 'ihvcg':
+            args.append('--ihv-cg')
+            continue
         for prefix, flag in TRICKS:  # 'clipx' is checked before 'clip'
             if trick.startswith(prefix):
                 value = trick[len(prefix):]
@@ -55,10 +61,12 @@ def variant_args(variant):
 
 
 def run_name(variant):
-    """train.py's directory name for a variant (method, then tol, m, clip, clipx in that order)."""
+    """train.py's directory name for a variant (method, then tol, cgf, ihvcg, m, clip, clipx in that order)."""
     method, *tricks = variant.split('+')
     values = {}
     for trick in tricks:
+        if trick == 'ihvcg':
+            continue
         for prefix, _ in TRICKS:
             if trick.startswith(prefix):
                 values[prefix] = float(trick[len(prefix):])
@@ -67,6 +75,10 @@ def run_name(variant):
     name = method
     if 'tol' in values and values['tol'] != default_tol:
         name += f"+tol{values['tol']:g}"
+    if 'cgf' in values and values['cgf'] != DEFAULT_CG_FORCING:
+        name += f"+cgf{values['cgf']:g}"
+    if 'ihvcg' in tricks:
+        name += '+ihvcg'
     for prefix in ('m', 'clip', 'clipx'):
         if values.get(prefix):
             name += f'+{prefix}{values[prefix]:g}'

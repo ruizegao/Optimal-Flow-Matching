@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cc_experiments.ffhq import FFHQ_DIM, load_latents, split_indices
 from ofmsrc.icnn import DenseICNN, ICNN2CPF
 from ofmsrc.ihv import BruteforceIHVParams, ofm_ihv_bruteforce
-from ofmsrc.inverse import NesterovInvParams, NewtonCGInvParams, TorchlbfgsInvParams, batched_cg, ofm_inverse
+from ofmsrc.inverse import (NesterovInvParams, NewtonCGInvParams, TorchlbfgsInvParams, _newton_value_grad,
+                            batched_cg, ofm_inverse)
 from ofmsrc.model_tools import id_pretrain_model
 from ofmsrc.tools import EMA, freeze_context
 
@@ -58,6 +59,8 @@ class Config:
     hessian_chunk: int = 128
     pretrain_steps: int = 200
     tolerance: float = .01
+    ihv_cg: bool = False  # non-newton methods: solve H^-1 v by CG with Hessian-vector products, not full Hessians
+    cg_forcing: float = .5  # newton: each Newton step's CG stops at relative residual min(cg_forcing, sqrt|g|)
     retry_displacement: float = 25.
     t_min: float = .01
     t_max: float = .85
@@ -178,7 +181,7 @@ class Trainer:
                 report_final_norms=True,
             )
         elif options.get('newton'):
-            self.inverse_params = NewtonCGInvParams(tolerance_grad=config.tolerance, max_iter=50,
+            self.inverse_params = NewtonCGInvParams(tolerance_grad=config.tolerance, max_iter=50, cg_forcing=config.cg_forcing,
                                                     keep_hvp=True, report_solution=True)
         else:
             self.inverse_params = TorchlbfgsInvParams(
@@ -300,6 +303,18 @@ class Trainer:
                     lhs[~hvp_rows] = ofm_ihv_bruteforce(self.model, z[~hvp_rows].detach().clone(),
                                                         v[~hvp_rows].detach(), t[~hvp_rows], self.ihv_params)
             del hvp
+            sync(self.device)
+            ihv_time = time.perf_counter() - started
+            rhs = self.model.push(z.detach())
+            proxy = (lhs * rhs).sum(1).mean()
+        elif math.isfinite(true_loss) and self.config.ihv_cg:
+            # Same CG solve as newton, on a gradient graph built at the returned z (newton reuses its own).
+            with freeze_context(self.model):
+                zg, _, g = _newton_value_grad(self.model, z.detach(), xt, t[:, None], create_graph=True)
+                lhs = batched_cg(
+                    lambda p: torch.autograd.grad(g, zg, grad_outputs=p, retain_graph=True)[0].detach(),
+                    v.detach(), v.shape[1] + 2, torch.full_like(t, 1e-6))[0]
+                del g, zg
             sync(self.device)
             ihv_time = time.perf_counter() - started
             rhs = self.model.push(z.detach())
@@ -503,6 +518,12 @@ def arguments():
     p.add_argument('--pretrain-steps', type=int, help='Default: 0 for FFHQ, 200 for Eight Gaussians')
     p.add_argument('--tolerance', type=float,
                    help='Inverse gradient tolerance (default: 1e-4 per sample for newton, 0.01 otherwise)')
+    p.add_argument('--ihv-cg', action='store_true',
+                   help='Non-newton methods: solve H^-1 v by CG with Hessian-vector products instead of '
+                        'building full Hessians (newton always does)')
+    p.add_argument('--cg-forcing', type=float, default=Config.cg_forcing, metavar='F',
+                   help='newton only: stop each Newton step\'s CG at relative residual min(F, sqrt|grad|) '
+                        '(default: %(default)s; 0.1 converges the final phase faster)')
     p.add_argument('--retry-displacement', type=float, default=25.)
     p.add_argument('--t-min', type=float, default=.01, help='Lower time bound for restricted methods')
     p.add_argument('--t-max', type=float, default=.85, help='Upper time bound for restricted methods')
@@ -546,6 +567,10 @@ def arguments():
             or not 0 < args.tolerance < math.inf or not 0 < args.retry_displacement < math.inf
             or not 1 <= args.spike_factor < math.inf):
         p.error('Invalid batch size, time bounds, tolerance, or run interval')
+    if not 0 < args.cg_forcing < 1 or (args.cg_forcing != Config.cg_forcing and args.method != 'newton'):
+        p.error('--cg-forcing must be in (0, 1) and applies only to --method newton')
+    if args.ihv_cg and args.method == 'newton':
+        p.error('--method newton already solves H^-1 v by CG; --ihv-cg is for the other methods')
     if not 0. < args.nesterov_velocity_tol < math.inf or args.nesterov_max_iter < 0:
         p.error('Use a positive finite Nesterov velocity tolerance and a nonnegative step cap')
     if args.nesterov_psi_l is not None and not 0. <= args.nesterov_psi_l < math.inf:
@@ -673,10 +698,14 @@ def train(args, directory):
 
 
 def run_name(args):
-    """Method plus any non-default trick, e.g. `newton+m0.01+clipx10`; one directory per variant."""
+    """Method plus any non-default option, e.g. `newton+tol0.001+cgf0.1`, `wolfe+ihvcg` or `plain+m0.01+clipx10`; one directory per variant."""
     name = args.method
     if args.tolerance != DEFAULT_TOLERANCE.get(args.method, .01):
         name += f'+tol{args.tolerance:g}'
+    if args.cg_forcing != Config.cg_forcing:
+        name += f'+cgf{args.cg_forcing:g}'
+    if args.ihv_cg:
+        name += '+ihvcg'
     if args.strong_convexity:
         name += f'+m{args.strong_convexity:g}'
     if args.clip_grad_norm is not None:

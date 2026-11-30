@@ -9,11 +9,7 @@ This branch (`ema-eval`) adds to the `cc_experiments` solver comparison. It answ
 **Status and plan**
 
 - **Toy dataset (Eight Gaussians):** items 1 and 2 are done. These results are the motivation for the work; no more long toy runs are planned.
-- **FFHQ:** Newton-CG has been benchmarked offline and smoke-tested in training. The long experiment is two new runs on the cluster, compared against the existing nine FFHQ runs (seed 42, same GPU type):
-  1. `plain+m0.01+clipx10`: L-BFGS with both tricks, and nothing else changed;
-  2. `newton`: Newton-CG in place of L-BFGS, and no tricks.
-
-  See [Running the FFHQ experiment](#running-the-ffhq-experiment) for the commands.
+- **FFHQ:** the Newton-CG and tricks runs are done (seed 42); see [FFHQ results](#4-ffhq-results-seed-42). Three follow-up runs separate where Newton-CG's speed comes from; see [Follow-up runs](#follow-up-runs).
 
 **How to judge a method.** A spike is a batch whose loss reaches at least 4× the median of the previous 100 batches. If a method produces such spikes, that counts against it. Clipping and strong convexity can hide spikes, so report every method both with and without them.
 
@@ -116,6 +112,7 @@ The per-sample objective is f(z) = tΨ(z) − ⟨x_t, z⟩ + (1−t)/2‖z‖².
 - **Step direction:** truncated Newton-CG. Each sample gets its own CG coefficients (`batched_cg`), using Hessian-vector products from double backprop.
 - **Step size:** per-sample Armijo backtracking. Near the solution, where float32 rounding swamps changes in f, a step is accepted if it lowers the gradient norm instead.
 - **Stopping:** each sample stops at max|∇f| ≤ `tolerance` (default **1e-4** for `newton`). Converged samples leave the active set, so one hard sample cannot stall the rest.
+- **CG accuracy per Newton step:** `--cg-forcing F` (default 0.5). Each step's CG stops at relative residual min(F, √‖∇f‖). With 0.5 the final phase converges only linearly, so the slowest samples take up to about 32 Newton iterations; 0.1 cuts them to about 20.
 
 ### Reusing Hessian-vector products for the weight gradient
 
@@ -173,12 +170,87 @@ All accuracy numbers are measured against a float64 reference: explicit-Hessian 
 
 - **More accurate, in fewer iterations.** Newton-CG is better on every model, and it alone gives the correct gradient where whole-batch L-BFGS fails. So it should remove stage 2 of the spike.
 - **It does not remove stage 1.** The outsized gradient at 16,462 is correct, and Newton-CG reproduces it faithfully, so on the toy dataset `newton` alone may still spike. On FFHQ stage 1 should be rare, because the potential has no flat directions (see [section 2](#2-engineering-tricks)). There, the question is whether accurate inverses and exact gradients improve the final loss and speed, against the tricks-only run.
-- **Use tolerance 1e-4, not 0.01.** At 0.01, Newton-CG stops each sample right at the tolerance. Its per-sample loss errors are then *larger* than L-BFGS's, because L-BFGS overshoots the tolerance on most samples. Going to 1e-4 costs about one more iteration.
+- **Tolerance.** At 0.01, Newton-CG stops each sample right at the tolerance, so its per-sample loss errors on the toy dataset were *larger* than L-BFGS's, which overshoots the tolerance on most samples. Hence the default of 1e-4. On FFHQ, the held-out evaluation later showed that Wolfe (median residual about 2e-3, worst about 4.5e-2) trains models as good as Newton-CG at 1e-4. So a looser setting should be safe there. On the final FFHQ checkpoints (idle RTX PRO 6000, batches of 128), the inner solve takes:
+
+  | Tolerance, forcing | Inner solve | Worst residual (max\|∇f\|) |
+  | --- | --- | --- |
+  | 1e-4, 0.5 (default) | 0.41–0.53 s | 1e-4 |
+  | 1e-3, 0.5 | 0.33–0.40 s | 1e-3 |
+  | 1e-3, 0.1 | 0.27–0.29 s | 1e-3 |
+  | 1e-2, 0.1 | 0.24–0.30 s | 1e-2 |
+
+  The candidate is `newton+tol0.001+cgf0.1` (about 45% less inner-solve time). It is **untested in full training**.
 - **Wall time depends on the training phase.** Newton-CG is much faster on hard batches and late in training. Early, on the near-identity model, L-BFGS is cheaper per inverse, although it stops at a looser residual. Reusing the graph for H⁻¹v saves time in every phase.
 
 ### Timing caveat
 
 Every wall time here comes from a shared 4-GPU server. Another user's job running at the same time slowed L-BFGS by up to 10×: it synchronizes with the CPU at every iteration, so it suffers more than Newton-CG. Only the [idle-GPU table](#smoke-test-results) is a fair speed comparison. The cluster FFHQ runs use dedicated MIG slices, so their timings are clean.
+
+## 4. FFHQ results (seed 42)
+
+All runs: 30,000 iterations on one `a100_1g.5gb` MIG slice each. `ffhq_results/` holds every run's `model.pt` and `profile.csv`.
+
+**Held-out evaluation** (`evaluate_heldout.py`, results in `ffhq_results/heldout_eval/`). Each run logs its loss with its own inverse, so training losses are not comparable across solvers. This re-measures every model with one accurate solver (Newton-CG, tolerance 1e-4): 512 held-out adults, each paired with the same 16 held-out children and times for every model. Differences are paired, ± one standard error.
+
+| Model | Held-out loss | vs `plain` | Loss, t in [0.01, 0.85] | Sliced W₂ (10 resamples) |
+| --- | --- | --- | --- | --- |
+| `plain` | 1974.8 | – | 1955 | 0.100 |
+| `plain+m0.01` / `plain+clipx10` | 1973 / 1975 | −1.5 ± 1.5 / +0.5 ± 1.4 | 1955 | 0.093 / 0.085 |
+| `retry` / `mlp` / `mlp-retry` | 1974 / 1975 / 1976 | −1.2 / +0.3 / +1.6 (± 1.1–1.3) | 1955 | 0.085 / 0.105 / 0.102 |
+| `wolfe` | 1965.4 | **−9.4 ± 1.7** | 1941 | 0.091 |
+| `newton` (+m0.01, +clipx10 within 3) | 1964.8 | **−10.0 ± 2.0** | 1942 | 0.103 |
+| `restricted` / `restricted-wolfe` | 1995 / 1990 | +20.0 ± 3.7 / +15.4 ± 4.3 | 1923 / 1914 | 0.144 / 0.107 |
+| EMA 0.999: `newton` / `plain+m0.01` | 1949 / 1962 | −26.2 ± 2.8 / −12.6 ± 2.2 | 1914 / 1937 | 0.065 / 0.066 |
+
+Finite-sample floor for W₂ (children vs other children): 0.059. `newton` − `wolfe` = −0.6 ± 1.4.
+
+- **No spikes in any FFHQ run**, so clipping and strong convexity have nothing to fix there and change nothing.
+- **Wolfe and Newton-CG tie** and beat every plain-L-BFGS variant by about 0.5%. Newton-CG's far more accurate inverse (worst residual 1e-4 vs about 4.5e-2 for Wolfe) does not improve the model further.
+- **`retry` is effectively `plain`:** its Strong Wolfe retry fired in 26 of 30,000 iterations.
+- **`restricted-*` have the lowest *training* loss only because they skip t > 0.85.** Over the full range of t they are the worst.
+- **EMA weights help more than any solver choice.** Runs before this branch did not save EMA weights.
+
+**Where the time goes** (`profile.csv`, seconds per iteration on the MIG slice):
+
+| Run | Inner solve | H⁻¹v | Total | Training time |
+| --- | --- | --- | --- | --- |
+| `plain` | 0.88 | 1.95 (brute force, chunk 8) | 2.83 | 23.6 h |
+| `wolfe` | 0.36 | 1.96 (brute force, chunk 8) | 2.33 | 19.4 h |
+| `newton` | 0.44 | 0.045 (CG) | 0.50 | 4.1 h |
+
+Newton-CG's speedup is almost entirely the CG H⁻¹v. Reusing Newton-CG's graph is not what matters: building a fresh graph at z₀ costs the same (`cg_timing.py accuracy`). On a full GPU the gap is much smaller, because building full Hessians is compute-bound and the MIG slice has 1/7 of an A100's compute. On an idle RTX PRO 6000 (`cg_timing.py iteration`), CG makes H⁻¹v 3–7× faster but a whole iteration only 6–34% faster:
+
+| Checkpoint | Inner solve | H⁻¹v brute force, chunk 8 / 128 | H⁻¹v CG | Iteration with CG |
+| --- | --- | --- | --- | --- |
+| `plain` | 0.85 s | 0.16 / 0.08 s | 0.023 s | 0.87 s |
+| `wolfe` | 0.36 s | 0.16 / 0.08 s | 0.026 s | 0.39 s |
+| `newton` | 0.45 s | 0.17 / 0.08 s | 0.036 s | 0.49 s |
+
+CG H⁻¹v needs 40 MiB of extra memory against 2.5 GiB for brute force at chunk 128, and it grows as O(d) rather than O(d²).
+
+### Follow-up runs
+
+`train.py --ihv-cg` (variant `+ihvcg`) gives any non-Newton method the same CG H⁻¹v, on a graph built at the returned z₀. `--cg-forcing` (variant `+cgf<F>`) sets how accurately each Newton step's CG is solved. `run_ffhq_cg.sh` submits three runs:
+
+| Task | Variant | Question |
+| --- | --- | --- |
+| 0 | `wolfe+ihvcg` | Does Wolfe get Newton-CG's speed once H⁻¹v is cheap? It should train like `wolfe` (same gradients to 3e-5) at about 0.4 s per iteration. |
+| 1 | `newton+tol0.01` | Newton-CG at the same nominal tolerance as Wolfe (0.01): faster, and still as good? |
+| 2 | `newton+tol0.01+cgf0.1` | ... with each Newton step's CG solved to 10% instead of 50%, which cuts the slowest samples from about 32 to about 20 Newton iterations. |
+
+```bash
+git pull
+sbatch cc_experiments/run_ffhq_cg.sh          # array tasks 0-2, seed 42
+python cc_experiments/run_grid.py --status --seeds 42 --output ~/scratch/ofm_runs/ffhq \
+    --variants wolfe+ihvcg newton+tol0.01 newton+tol0.01+cgf0.1
+```
+
+Resubmit the same `sbatch` command to resume after the 24-hour limit; finished runs exit at once. Each run should take about 3–4 hours. When they finish, copy each run's `model.pt` and `profile.csv` into `ffhq_results/<variant>/seed_42/` as before. Then add them to the held-out evaluation (any idle GPU, a few minutes per model):
+
+```bash
+python cc_experiments/evaluate_heldout.py cc_experiments/ffhq_results/{plain,wolfe,newton,wolfe+ihvcg,newton+tol0.01,newton+tol0.01+cgf0.1}/seed_42/model.pt \
+    --ffhq-data DIR --out cc_experiments/ffhq_results/heldout_eval_cg
+```
 
 ## Running the FFHQ experiment
 
@@ -263,9 +335,13 @@ A toy run takes about 40 (`newton`) to 80 (`plain`) minutes on an idle GPU.
 
 | File | Purpose |
 | --- | --- |
-| `train.py` | Training. Adds `--method newton`, `--strong-convexity`, `--clip-grad-norm` / `--clip-grad-factor` and `--snapshot-every`. Logs the gradient norm and Newton-CG counters at every iteration, and evaluates raw and EMA weights on the held-out batch. |
+| `train.py` | Training. Adds `--method newton` (with `--cg-forcing`), `--ihv-cg`, `--strong-convexity`, `--clip-grad-norm` / `--clip-grad-factor` and `--snapshot-every`. Logs the gradient norm and Newton-CG counters at every iteration, and evaluates raw and EMA weights on the held-out batch. |
 | `ofmsrc/inverse.py` | `NewtonCGInvParams`, `ofm_inverse_newtoncg` and `batched_cg` |
 | `run_ffhq.sh` | SLURM array script for FFHQ runs (Alliance), including the variants |
+| `run_ffhq_cg.sh` | SLURM script for the three follow-up runs (wraps `run_ffhq.sh`) |
+| `evaluate_heldout.py` | Re-measures final FFHQ models on held-out data with one common Newton-CG inverse: paired loss differences and sliced W₂, raw and EMA weights |
+| `plot_heldout_faces.py` | Decoded faces for the held-out adults where one model beats another most and least |
+| `cg_timing.py` | Inner-solve accuracy, whole-iteration H⁻¹v cost (brute force vs CG) and Newton-CG tolerance/forcing sweep on trained checkpoints |
 | `run_grid.py` | Runs a variant × seed grid on local GPUs. `--status` reports progress; `--train-args` and `--run-name` serve `run_ffhq.sh`. |
 | `compare_results.py` | Tables and figures across runs. Now covers variants, iteration counts and gradient norms. |
 | `newton_benchmark.py` | Accuracy, iteration and timing comparison on saved states |
