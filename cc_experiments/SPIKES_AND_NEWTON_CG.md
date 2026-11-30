@@ -9,7 +9,7 @@ This branch (`ema-eval`) adds to the `cc_experiments` solver comparison. It answ
 **Status and plan**
 
 - **Toy dataset (Eight Gaussians):** items 1 and 2 are done. These results are the motivation for the work; no more long toy runs are planned.
-- **FFHQ:** the Newton-CG and tricks runs are done (seed 42); see [FFHQ results](#4-ffhq-results-seed-42). Three follow-up runs separate where Newton-CG's speed comes from; see [Follow-up runs](#follow-up-runs).
+- **FFHQ:** the Newton-CG and tricks runs are done (seed 42); see [FFHQ results](#4-ffhq-results-seed-42). Four follow-up runs separate where Newton-CG's speed comes from; see [Follow-up runs](#follow-up-runs).
 
 **How to judge a method.** A spike is a batch whose loss reaches at least 4× the median of the previous 100 batches. If a method produces such spikes, that counts against it. Clipping and strong convexity can hide spikes, so report every method both with and without them.
 
@@ -230,25 +230,26 @@ CG H⁻¹v needs 40 MiB of extra memory against 2.5 GiB for brute force at chunk
 
 ### Follow-up runs
 
-`train.py --ihv-cg` (variant `+ihvcg`) gives any non-Newton method the same CG H⁻¹v, on a graph built at the returned z₀. `--cg-forcing` (variant `+cgf<F>`) sets how accurately each Newton step's CG is solved. `run_ffhq_cg.sh` submits three runs:
+`train.py --ihv-cg` (variant `+ihvcg`) gives any non-Newton method the same CG H⁻¹v, on a graph built at the returned z₀. `--cg-forcing` (variant `+cgf<F>`) sets how accurately each Newton step's CG is solved. `run_ffhq_cg.sh` submits four runs:
 
 | Task | Variant | Question |
 | --- | --- | --- |
 | 0 | `wolfe+ihvcg` | Does Wolfe get Newton-CG's speed once H⁻¹v is cheap? It should train like `wolfe` (same gradients to 3e-5) at about 0.4 s per iteration. |
 | 1 | `newton+tol0.01` | Newton-CG at the same nominal tolerance as Wolfe (0.01): faster, and still as good? |
 | 2 | `newton+tol0.01+cgf0.1` | ... with each Newton step's CG solved to 10% instead of 50%, which cuts the slowest samples from about 32 to about 20 Newton iterations. |
+| 3 | `newton+tol0.001+cgf0.1` | The same forcing at a 10× tighter tolerance. On trained checkpoints it costs about the same as task 2 (0.29 vs 0.30 s per inner solve) and keeps a safety margin. |
 
 ```bash
 git pull
-sbatch cc_experiments/run_ffhq_cg.sh          # array tasks 0-2, seed 42
+sbatch cc_experiments/run_ffhq_cg.sh          # array tasks 0-3, seed 42
 python cc_experiments/run_grid.py --status --seeds 42 --output ~/scratch/ofm_runs/ffhq \
-    --variants wolfe+ihvcg newton+tol0.01 newton+tol0.01+cgf0.1
+    --variants wolfe+ihvcg newton+tol0.01 newton+tol0.01+cgf0.1 newton+tol0.001+cgf0.1
 ```
 
 Resubmit the same `sbatch` command to resume after the 24-hour limit; finished runs exit at once. Each run should take about 3–4 hours. When they finish, copy each run's `model.pt` and `profile.csv` into `ffhq_results/<variant>/seed_42/` as before. Then add them to the held-out evaluation (any idle GPU, a few minutes per model):
 
 ```bash
-python cc_experiments/evaluate_heldout.py cc_experiments/ffhq_results/{plain,wolfe,newton,wolfe+ihvcg,newton+tol0.01,newton+tol0.01+cgf0.1}/seed_42/model.pt \
+python cc_experiments/evaluate_heldout.py cc_experiments/ffhq_results/{plain,wolfe,newton,wolfe+ihvcg,newton+tol0.01,newton+tol0.01+cgf0.1,newton+tol0.001+cgf0.1}/seed_42/model.pt \
     --ffhq-data DIR --out cc_experiments/ffhq_results/heldout_eval_cg
 ```
 
@@ -338,7 +339,7 @@ A toy run takes about 40 (`newton`) to 80 (`plain`) minutes on an idle GPU.
 | `train.py` | Training. Adds `--method newton` (with `--cg-forcing`), `--ihv-cg`, `--strong-convexity`, `--clip-grad-norm` / `--clip-grad-factor` and `--snapshot-every`. Logs the gradient norm and Newton-CG counters at every iteration, and evaluates raw and EMA weights on the held-out batch. |
 | `ofmsrc/inverse.py` | `NewtonCGInvParams`, `ofm_inverse_newtoncg` and `batched_cg` |
 | `run_ffhq.sh` | SLURM array script for FFHQ runs (Alliance), including the variants |
-| `run_ffhq_cg.sh` | SLURM script for the three follow-up runs (wraps `run_ffhq.sh`) |
+| `run_ffhq_cg.sh` | SLURM script for the four follow-up runs (wraps `run_ffhq.sh`) |
 | `evaluate_heldout.py` | Re-measures final FFHQ models on held-out data with one common Newton-CG inverse: paired loss differences and sliced W₂, raw and EMA weights |
 | `plot_heldout_faces.py` | Decoded faces for the held-out adults where one model beats another most and least |
 | `cg_timing.py` | Inner-solve accuracy, whole-iteration H⁻¹v cost (brute force vs CG) and Newton-CG tolerance/forcing sweep on trained checkpoints |
